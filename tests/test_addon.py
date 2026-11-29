@@ -3694,6 +3694,8 @@ class TestUdrzbaKodi(unittest.TestCase):
         # zpět na ikony ze skinu (2026-09-22) — vlastní sada uživateli nevyhovovala
         for icon in default.DASH_ICONS.values():
             self.assertRegex(icon, r'^Default[A-Za-z0-9]+\.png$')
+        zanry = ("fairytale", "comedy", "romance", "family", "animation")
+        self.assertEqual(len({default.DASH_ICONS[z] for z in zanry}), len(zanry))
 
     def test_zip_bez_balastu_a_build_hlida_novinky(self):
         for f in ("lists", "tests"):

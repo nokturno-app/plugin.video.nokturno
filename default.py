@@ -1113,13 +1113,14 @@ def set_content(content):
         xbmcplugin.addSortMethod(HANDLE, method, "%L", LABEL2_MASKS.get(method, label2))
 
 
-# ikony, které smí poslat dashboard (`dash_api.ICONS`) → naše sada
+# ikony, které smí poslat dashboard (`dash_api.ICONS`) → ikony skinu; podkategorie jedné složky
+# (Vánoce) musí mít každá jinou, a jen takové, které přebarvuje i `skin/build.py`
 DASH_ICONS = {
     "": "DefaultVideoPlaylists.png", "movies": "DefaultMovies.png", "series": "DefaultTVShows.png",
     "star": "DefaultFavourites.png", "top": "DefaultMusicTop100.png", "new": "DefaultRecentlyAddedMovies.png",
     "halloween": "DefaultAddonVideo.png", "calendar": "DefaultYear.png", "trophy": "DefaultMusicTop100.png",
-    "christmas": "DefaultYear.png", "fairytale": "DefaultMovies.png", "comedy": "DefaultMovies.png",
-    "romance": "DefaultMovies.png", "family": "DefaultAddonVideo.png", "animation": "DefaultMovies.png",
+    "christmas": "DefaultYear.png", "fairytale": "DefaultMovies.png", "comedy": "DefaultGenre.png",
+    "romance": "DefaultFavourites.png", "family": "DefaultUser.png", "animation": "DefaultAddonVideo.png",
 }
 
 
