@@ -35,6 +35,8 @@ MAX_BODY = 32 * 1024 * 1024   # větší odpověď API se bere jako chyba, ne ja
 
 _LOCK = threading.Lock()
 _IDLE = {}            # (schéma, host, port) → [(spojení, čas vrácení)]
+_BUSY = set()         # spojení, na kterých právě běží dotaz (pro `abort_all`)
+_ABORTS = 0           # počet `abort_all`; přerušený dotaz se nezkouší znovu na novém spojení
 _ENABLED = False
 
 
@@ -59,6 +61,32 @@ def _take(key):
                 return conn
             conn.close()
     return None
+
+
+def abort_all():
+    """Přeruší všechny rozběhnuté dotazy a zavře nečinná spojení. Vrací počet přerušených.
+
+    Volá ho plugin po svém konci: vlákno čekající na odpověď (čtení TLS, `ssl.py`) by jinak
+    doběhlo až na vlastní timeout, Kodi po 5 s zabije interpret s běžícím vláknem a to je
+    SIGSEGV v `PyEval_ReleaseThread` (obývák 2026-11-17). `shutdown` probudí `recv` i v cizím
+    vlákně, dotaz skončí `OSError` → `URLError` a vlákno doběhne hned."""
+    global _ABORTS
+    with _LOCK:
+        _ABORTS += 1
+        busy = list(_BUSY)
+        idle = [conn for lst in _IDLE.values() for conn, _ts in lst]
+        _IDLE.clear()
+    for conn in idle:
+        conn.close()
+    for conn in busy:
+        sock = conn.sock
+        if sock is None:
+            continue
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass              # už zavřené nebo nespojené
+    return len(busy)
 
 
 def _give(key, conn):
@@ -99,11 +127,14 @@ def _once(url, headers, timeout, want, method="GET", body=None, retry=True):
     parts = urllib.parse.urlsplit(url)
     key = (parts.scheme, parts.hostname, parts.port)
     path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
+    aborts = _ABORTS
     for attempt in (0, 1):
         conn = _take(key) if attempt == 0 else None
         reused = conn is not None
         if conn is None:
             conn = _new(*key, timeout)
+        with _LOCK:
+            _BUSY.add(conn)
         try:
             conn.timeout = timeout
             if conn.sock is not None:
@@ -120,12 +151,15 @@ def _once(url, headers, timeout, want, method="GET", body=None, retry=True):
         except (http.client.RemoteDisconnected, http.client.BadStatusLine,
                 ConnectionError, TimeoutError, OSError):
             conn.close()
-            if reused and retry:
+            if reused and retry and aborts == _ABORTS:
                 continue          # spojení zatím zavřel server → zkusit na novém
             raise
         except Exception:
             conn.close()
             raise
+        finally:
+            with _LOCK:
+                _BUSY.discard(conn)
         if keep:
             _give(key, conn)
         else:
