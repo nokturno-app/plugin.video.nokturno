@@ -2657,10 +2657,14 @@ class TestTitulkyAZvuk(unittest.TestCase):
                                if m == "Player.GetActivePlayers" else props):
             player.remember_tracks()
         item = {"id": "tt1", "stream_url": "ws:abc"}
+        # zvuk 0 už hraje: znovu ho nevolit, Kodi by audio zbytečně zavřelo a otevřelo
+        # (CoreELEC obývák 2026-11-29: hned po přepnutí frekvence to zaseklo obraz i zvuk)
         self.assertEqual(self.run_tracks(props, item), [
-            ("Player.SetAudioStream", {"playerid": 1, "stream": 0}),
             ("Player.SetSubtitle", {"playerid": 1, "subtitle": 1, "enable": True}),
         ])
+        # hraje jiná stopa než minule → přepnout
+        jinde = dict(props, currentaudiostream={"index": 1, "language": "cze"})
+        self.assertEqual(self.run_tracks(jinde, item)[0], ("Player.SetAudioStream", {"playerid": 1, "stream": 0}))
         # jiný stream = předvolba z nastavení (čeština)
         self.assertEqual(self.run_tracks(props, {"id": "tt1", "stream_url": "ws:jiny"})[0],
                          ("Player.SetAudioStream", {"playerid": 1, "stream": 1}))
@@ -2770,7 +2774,6 @@ class TestTitulkyAZvuk(unittest.TestCase):
                  "currentaudiostream": {"index": 0, "language": "eng"},
                  "subtitles": [{"index": 0, "language": "cze"}], "currentsubtitle": {}, "subtitleenabled": False}
         self.assertEqual(self.run_tracks(props, {"id": "tt1", "stream_url": "ws:abc"}), [
-            ("Player.SetAudioStream", {"playerid": 1, "stream": 0}),
             ("Player.SetSubtitle", {"playerid": 1, "subtitle": "off"}),
         ])
 

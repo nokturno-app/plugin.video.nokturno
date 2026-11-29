@@ -439,7 +439,8 @@ class Player(xbmc.Player):
         player_id = self._video_player()
         if player_id is None:
             return False
-        props = rpc("Player.GetProperties", playerid=player_id, properties=["audiostreams", "subtitles"]) or {}
+        props = rpc("Player.GetProperties", playerid=player_id,
+                    properties=["audiostreams", "subtitles", "currentaudiostream"]) or {}
         self.base_subs = len(props.get("subtitles") or [])
 
         def find(streams, index, lang):
@@ -447,7 +448,11 @@ class Player(xbmc.Player):
 
         if find(props.get("audiostreams") or [], rec.get("a"), rec.get("al") or "") is None:
             return False
-        rpc("Player.SetAudioStream", playerid=player_id, stream=rec["a"])
+        # stejnou stopu znovu nevolit: Kodi by audio zavřelo a otevřelo znovu, a to hned po
+        # přepnutí obnovovací frekvence zasekne zvuk i obraz (CoreELEC obývák 2026-11-28 a 29:
+        # „stopy jako minule: zvuk 0“ → `AddPacketsRenderer - timeout`, zamrzlý obraz)
+        if (props.get("currentaudiostream") or {}).get("index") != rec["a"]:
+            rpc("Player.SetAudioStream", playerid=player_id, stream=rec["a"])
         if rec.get("sf") and os.path.isfile(rec["sf"]):
             self.setSubtitles(rec["sf"])   # ručně stažené titulky; Kodi je přidá a zapne
             log(f"stopy jako minule: zvuk {rec['a']}, ruční titulky {rec.get('sn')}")

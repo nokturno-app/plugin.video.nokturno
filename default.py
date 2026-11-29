@@ -8911,11 +8911,21 @@ def drain_threads(limit=None):
     interpretu s běžícími vlákny je SIGSEGV v `PyDict_SetItem` nebo GUI zaseklé na busy dialogu
     (obývák 2026-10-15 až 22: 9 pádů, naposledy zamrznutí po 25 spuštěních `streams` za minutu).
     Čekání nic neprodlužuje: Kodi by čekalo stejně. Co nedoběhne, se jen zapíše do logu."""
-    end = time.monotonic() + (DRAIN_LIMIT if limit is None else limit)
+    limit = DRAIN_LIMIT if limit is None else limit
     me = threading.current_thread()
-    for t in threading.enumerate():
-        if t is not me and t is not threading.main_thread() and t.is_alive():
-            t.join(max(0.0, end - time.monotonic()))
+
+    def wait(until):
+        for t in threading.enumerate():
+            if t is not me and t is not threading.main_thread() and t.is_alive():
+                t.join(max(0.0, until - time.monotonic()))
+
+    start = time.monotonic()
+    wait(start + limit * 2 / 3)
+    # co pořád visí na odpovědi serveru (čtení TLS, `ssl.py:1166`), by doběhlo až na vlastní
+    # timeout a Kodi by interpret zabilo s běžícím vláknem → SIGSEGV v `PyEval_ReleaseThread`
+    # (obývák 2026-11-17); přerušené spojení vlákno uvolní hned
+    if keepalive.abort_all():
+        wait(start + limit)
     left = [t for t in threading.enumerate() if t is not me and t is not threading.main_thread() and t.is_alive()]
     if not left:
         return 0
