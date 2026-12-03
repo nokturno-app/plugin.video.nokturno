@@ -119,7 +119,7 @@ BETA1_PRESETS = (
 )
 
 # pole záznamu a jejich výchozí hodnoty (stejná pole ukládá formulář v Kodi)
-FIELD_DEFAULTS = {"genres": [], "keywords": [], "join": "and", "lang": "", "countries": [], "countries_exclude": [], "year_from": None,
+FIELD_DEFAULTS = {"genres": [], "keywords": [], "join": "and", "lang": "", "countries": [], "countries_exclude": [], "genres_exclude": [], "year_from": None,
                   "year_to": None, "years": None, "sort": "popularity.desc", "verify": False, "q": 0, "audio": "",
                   "subs": "", "surround": False, "show": "found"}
 
@@ -135,7 +135,7 @@ def beta1_untouched(cat):
         return cat.get("kind") == kind and all(have[k] == want[k] for k in ("genres", "keywords", "join", "lang",
                                                "year_from", "year_to", "years", "sort", "verify", "q", "audio",
                                                "subs", "surround", "show")) and not have["countries"] \
-            and not have["countries_exclude"]
+            and not have["countries_exclude"] and not have["genres_exclude"]
     return False
 
 
@@ -197,6 +197,19 @@ def countries_exclude_of(cat):
     return out
 
 
+def genres_exclude_of(cat):
+    """Vyloučené žánry (platná číselná ID bez duplicit, v původním pořadí, bez žánrů vybraných v `genres`, nejvýš 10)."""
+    chosen = {str(g) for g in cat.get("genres") or []}
+    out = []
+    for g in cat.get("genres_exclude") or []:
+        if isinstance(g, bool) or not isinstance(g, (int, str)) or not str(g).isdigit() or int(g) <= 0:
+            continue
+        g = int(g)
+        if str(g) not in chosen and g not in out:
+            out.append(g)
+    return out[:10]
+
+
 def migrate_lang(cat):
     """Země ze starého `lang` (původní jazyk), je-li katalog bez `countries`; jinak jeho země. Nic neukládá."""
     have = countries_of(cat)
@@ -222,7 +235,9 @@ def auto_name(cat, labels, default="Vlastní katalog"):
     zeme = [(labels.get("countries") or {}).get(c) or c for c in countries_of(cat)[:2]]
     if zeme:
         parts.append(", ".join(zeme))
-    bez = [(labels.get("countries") or {}).get(c) or c for c in countries_exclude_of(cat)[:2]]
+    bez = [(labels.get("genres") or {}).get(str(g)) for g in genres_exclude_of(cat)[:2]]
+    bez = [n for n in bez if n]
+    bez += [(labels.get("countries") or {}).get(c) or c for c in countries_exclude_of(cat)[:2]]
     if bez:
         parts.append(lab("without", "bez {}").format(", ".join(bez)))
     if cat.get("verify"):
@@ -273,7 +288,7 @@ def released_filter(kind, verify, sort, recent):
 def params(cat, today=None):
     """Uložené volby → parametry `DashApi.discover`. `years` (posledních X let) se počítá při každém dotazu.
     `without_origin_country` je pseudoparametr: filtruje až `DashApi.discover` podle `origin_country` položek,
-    na server ani do TMDB nejde (TMDB ho nezná)."""
+    na server ani do TMDB nejde (TMDB ho nezná). `without_genres` naopak TMDB zná, jde jako běžný parametr."""
     genres = [str(g) for g in cat.get("genres") or []]
     keywords = [KEYWORDS[k] for k in cat.get("keywords") or [] if k in KEYWORDS][:MAX_KEYWORDS]
     years = cat.get("years")
@@ -290,6 +305,7 @@ def params(cat, today=None):
            "with_keywords": "|".join(keywords),
            "with_origin_country": "|".join(countries),
            "without_origin_country": "|".join(countries_exclude_of(cat)),
+           "without_genres": ",".join(str(g) for g in genres_exclude_of(cat)),
            "with_original_language": "|".join(langs) or cat.get("lang") or "",
            "sort_by": "popularity.desc" if cat.get("sort") == ALPHA else cat.get("sort") or "",
            "year_from": year_from, "year_to": year_to}

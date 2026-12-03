@@ -7,7 +7,7 @@ se objeví v Pokračovat ve sledování a Naposledy zhlédnuté.
 - Nejdřív `/sync/last_activities`: když se na Traktu od minula nic nezměnilo,
   dál se nic nestahuje, kolo stojí jeden dotaz.
 - Historie přírůstkově od posledního kola (`/sync/history?start_at=`), napoprvé
-  jen `FIRST_DAYS` zpět. Rozkoukané (`/sync/playback`) vrací Trakt vždy celé a drží
+  celá od `HISTORY_FROM` (po `MAX_PAGES` stránkách na kolo, kurzor drží stav). Rozkoukané (`/sync/playback`) vrací Trakt vždy celé a drží
   i měsíce staré pauzy — berou se jen ty za posledních `FIRST_DAYS` dní.
 - Záznam se přepíše jen tehdy, když je na Traktu novější než u nás (`ts`).
   Vlastní scrobble se tak vrací jako ozvěna, kterou nic nezmění: dokoukaný titul
@@ -28,8 +28,9 @@ from datetime import datetime
 from favprune import started_since_added
 from store import WATCHED_MAX
 
-STATE = "trakt_pull"     # trakt_pull.json: {"activities": {...}, "history_at": ISO}
-FIRST_DAYS = 90          # ponytail: napoprvé jen 90 dní historie, starší zhlédnutí Kodi nedostane
+STATE = "trakt_pull"     # trakt_pull.json: {"activities": {...}, "history_at": ISO, "full": True, kurzor history_*}
+FIRST_DAYS = 90          # jen rozkoukané (`apply_playback`): starší pauzy se nepřenášejí
+HISTORY_FROM = "2010-01-01T00:00:00.000Z"   # Trakt dřív neexistoval: napoprvé se bere celá historie
 MAX_PAGES = 10           # po 100 záznamech; delší přírůstek dožene další kolo
 SAME_POS = 60            # s — rozdíl pozice, který se bere jako ozvěna vlastního scrobble
 
@@ -181,19 +182,32 @@ def mirror_watchlist(store, trakt):
 
 def pull(store, trakt, now=None):
     """Jedno kolo. Vrací počet přijatých záznamů (zhlédnuté, rozkoukané, Můj seznam);
-    výjimky Traktu (`TraktError`) letí ven."""
+    výjimky Traktu (`TraktError`) letí ven. Dlouhá historie se čte po `MAX_PAGES` stránkách na kolo
+    a stav drží kurzor (`history_page`, `history_start`, `history_newest`), dokud se nedočte."""
     now = int(now or time.time())
     state = store.reload(STATE, {}) or {}
     raw = trakt.last_activities()
     act, wl = _activities(raw), _watchlist(raw)
     n = 0
-    if act != state.get("activities"):
-        start = state.get("history_at") or _iso(now - FIRST_DAYS * 86400)
+    # bez `full` (stav z doby 90denního limitu) se historie doplní hned, i když se na Traktu nic nezměnilo
+    if act != state.get("activities") or not state.get("full"):
+        page0 = int(state.get("history_page") or 0)
+        if page0:   # rozečtená historie: pokračuje se tam, kde minulé kolo skončilo
+            start = state.get("history_start") or HISTORY_FROM
+        elif not state.get("full"):   # napoprvé a jednorázově u stávajících stavů bez `full`: celá historie
+            start = HISTORY_FROM
+        else:
+            start = state.get("history_at") or HISTORY_FROM
         events = []
-        for page in range(1, MAX_PAGES + 1):
+        page = page0 or 1
+        last = page - 1
+        plna = False
+        for page in range(page, page + MAX_PAGES):
             chunk = trakt.history(start, page=page)
             events += chunk
-            if len(chunk) < 100:
+            last = page
+            plna = len(chunk) >= 100
+            if not plna:
                 break
         playback = trakt.playback()
         # od nejstaršího, ať novější zhlédnutí téhož titulu vyhraje
@@ -202,8 +216,12 @@ def pull(store, trakt, now=None):
             n = apply_history(data, events, now) + apply_playback(data, playback, now)
             if n:
                 store._trim(data, WATCHED_MAX)
-        newest = max([_epoch(e.get("watched_at")) for e in events] or [0])
-        state = dict(state, activities=act, history_at=_iso(newest + 1) if newest else start)
+        newest = max([_epoch(e.get("watched_at")) for e in events] + [int(state.get("history_newest") or 0)])
+        if plna:   # strop stránek vyčerpán, historie není dočtená: `activities` se nemění, další kolo naváže
+            state = dict(state, history_page=last + 1, history_start=start, history_newest=newest)
+        else:
+            state = {k: v for k, v in state.items() if k not in ("history_page", "history_start", "history_newest")}
+            state.update(activities=act, full=True, history_at=_iso(newest + 1) if newest else start)
         store.save(STATE, state)
     mirrored = 0
     # Watchlist až po historii: díl zhlédnutý jinde (Stremio) musí být v `watched` dřív,

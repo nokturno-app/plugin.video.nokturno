@@ -133,6 +133,10 @@ class LocalBackend:
         with os.scandir(self._abs(path)) as it:
             for e in it:
                 try:
+                    e.name.encode("utf-8")
+                except UnicodeEncodeError:   # název mimo UTF-8 (surrogateescape) – nejde předat dál v URL
+                    continue
+                try:
                     je_slozka = e.is_dir()
                     out.append((e.name, je_slozka, 0 if je_slozka else e.stat().st_size))
                 except OSError:   # rozbitý symlink

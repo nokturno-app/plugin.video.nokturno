@@ -229,7 +229,7 @@ class TmdbApi:
         dotaz skládá stejně jako server (`Dashboard/backend/catalogs.discover_query`). Chyba = `TmdbError`."""
         kind = self._kind(ctype)
         query = {"sort_by": params.get("sort_by") or "popularity.desc", "page": page}
-        for name in ("with_genres", "with_keywords", "with_origin_country", "with_original_language"):
+        for name in ("with_genres", "without_genres", "with_keywords", "with_origin_country", "with_original_language"):
             if params.get(name):
                 query[name] = params[name]
         date_field = "primary_release_date" if kind == "movie" else "first_air_date"

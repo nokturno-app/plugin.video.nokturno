@@ -390,6 +390,10 @@ class CztorApi:
             pass
         finally:
             self.forget()
+            # po odhlášení nové id zařízení (záloha Kodi obnovená jinde by jinak hlásila stejné)
+            data = self._session()
+            if data.pop("device_id", None) is not None:
+                self._save_session(data)
 
     def profile(self):
         """{"name", "plan", "active", "valid_until"} — ověří účet a předplatné."""
