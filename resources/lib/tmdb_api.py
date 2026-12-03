@@ -32,6 +32,8 @@ TIMEOUT = 15
 WORKERS = 8
 SEARCH_TTL = 12 * 3600
 DETAIL_TTL = 30 * 86400
+AIRING_TTL = 12 * 3600   # běžící seriál: nové díly a jejich názvy přibývají, 30 dní je moc
+AIRING_DAYS = 45         # díl vydaný za posledních tolik dní (nebo ohlášený) = seriál ještě běží
 GENRE_TTL = 7 * 86400
 CATALOGS = {"popular": "Populární", "top_rated": "Nejlépe hodnocené"}
 # katalogy bez žánrů — trendy za týden a výběr podle roku (rok je v roli „žánru“)
@@ -392,7 +394,9 @@ class TmdbApi:
 
                 def season(sn):
                     try:
-                        return sn, self._cached(f"tmdb:season:{tmdb_id}:{sn}", DETAIL_TTL,
+                        # poslední sezóna se mění (ohlášené díly dostávají názvy, přibývají další)
+                        ttl = AIRING_TTL if sn == max(numbers) else DETAIL_TTL
+                        return sn, self._cached(f"tmdb:season:{tmdb_id}:{sn}", ttl,
                                                 lambda: self._get(f"/tv/{tmdb_id}/season/{sn}"))
                     except TmdbError:
                         return sn, {}
@@ -439,7 +443,20 @@ class TmdbApi:
                 "videos": videos,
                 **self._art(kind, tmdb_id, data.get("backdrop_path") or "", images=data.get("images") or {}),
             }
-        return self._cached(f"tmdb:meta5:{kind}:{imdb_id}", DETAIL_TTL, load)
+        key = f"tmdb:meta5:{kind}:{imdb_id}"
+        ttl = DETAIL_TTL
+        if kind == "tv" and hasattr(self.cache, "peek_cached") and _airing(self.cache.peek_cached(key, DETAIL_TTL)):
+            ttl = AIRING_TTL
+        return self._cached(key, ttl, load)
+
+
+def _airing(meta, today=None):
+    """Má seriál díl vydaný za posledních `AIRING_DAYS` dní, nebo ohlášený do budoucna?"""
+    if not meta:
+        return False
+    today = today or datetime.date.today()
+    since = (today - datetime.timedelta(days=AIRING_DAYS)).isoformat()
+    return any(str(v.get("released") or "")[:10] >= since for v in meta.get("videos") or [])
 
 
 if __name__ == "__main__":
