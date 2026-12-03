@@ -3830,3 +3830,7 @@ msgstr ""
 msgctxt "#31143"
 msgid "This title can only be played – its source does not allow downloading."
 msgstr ""
+
+msgctxt "#31144"
+msgid "Exclude genres (none = no exclusion)"
+msgstr ""

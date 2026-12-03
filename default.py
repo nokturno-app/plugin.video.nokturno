@@ -5607,8 +5607,10 @@ def mycat_record(cid, kind, fields, name=None, name_auto=True):
     """Pole formuláře (TV i mobil) → uložitelný záznam. `name` None = název z parametrů (`auto_name`)."""
     kind = "series" if kind == "series" else "movie"
     genres_ok = {g for g, _ in MYCAT_GENRES[kind]}
+    genres = [g for g in fields.get("genres") or [] if g in genres_ok]
     rec = {"id": cid, "kind": kind,
-           "genres": [g for g in fields.get("genres") or [] if g in genres_ok],
+           "genres": genres,
+           "genres_exclude": [g for g in mycat.genres_exclude_of(dict(fields, genres=genres)) if g in genres_ok],
            "keywords": [k for k in fields.get("keywords") or [] if k in mycat.KEYWORDS],
            "join": "or" if fields.get("join") == "or" else "and",
            "countries": mycat.countries_of(fields),
@@ -5669,6 +5671,12 @@ def mycat_form(ctype, cat=None):
     if chosen is None:
         return None
     picked = [genres[i][0] for i in chosen]
+    # vyloučené žánry: nabídnou se ostatní žánry; zrušení dialogu nechá původní hodnotu
+    rest = [(g, n) for g, n in genres if g not in picked]
+    old_ex = [g for g in (cat.get("genres_exclude") or []) if g in {g for g, _ in rest}]
+    chosen = dlg.multiselect(L(31144, "Vyloučit žánry (nic = žádné)"), [genre_label(n) for _, n in rest],
+                             preselect=[i for i, (g, _) in enumerate(rest) if g in old_ex])
+    genres_exclude = old_ex if chosen is None else [rest[i][0] for i in chosen]
     kw_keys = [key for key, _, _, _ in MYCAT_KEYWORDS]
     chosen = dlg.multiselect(L(31024, "Témata (stačí jedno, nejvýš 3)"), [L(sid, fb) for _, _, sid, fb in MYCAT_KEYWORDS],
                              preselect=[i for i, k in enumerate(kw_keys) if k in (cat.get("keywords") or [])])
@@ -5719,7 +5727,7 @@ def mycat_form(ctype, cat=None):
     if sort is None:
         return None
     fields = {"genres": picked, "keywords": keywords, "join": join, "countries": countries,
-              "countries_exclude": exclude, "years": years,
+              "countries_exclude": exclude, "genres_exclude": genres_exclude, "years": years,
               "year_from": year_from, "year_to": year_to, "sort": sort, "verify": verify}
     if verify:
         tracks = [v for v, _, _ in MYCAT_TRACK_LABELS]
@@ -5819,7 +5827,8 @@ def mycat_batch(cat_id):
 
 # --- editor katalogu z mobilu -------------------------------------------------------
 
-MYCAT_FORM_INPUTS = ("kind", "verify", "genres_movie", "genres_series", "keywords", "join", "countries",
+MYCAT_FORM_INPUTS = ("kind", "verify", "genres_movie", "genres_series", "genres_exclude_movie", "genres_exclude_series",
+                     "keywords", "join", "countries",
                      "countries_exclude", "years_mode", "year_from", "year_to", "years", "audio", "subs", "q", "surround")
 
 
@@ -5828,9 +5837,12 @@ def _mycat_form_values(cat, kind):
     def num(v):
         return str(v) if v else ""
     genres = "|".join(str(g) for g in cat.get("genres") or [])
+    genres_ex = "|".join(str(g) for g in cat.get("genres_exclude") or [])
     years_mode = "last" if cat.get("years") else "range" if cat.get("year_from") or cat.get("year_to") else "none"
     return {"kind": kind, "verify": "1" if cat.get("verify") else "0",
             "genres_movie": genres if kind == "movie" else "", "genres_series": genres if kind == "series" else "",
+            "genres_exclude_movie": genres_ex if kind == "movie" else "",
+            "genres_exclude_series": genres_ex if kind == "series" else "",
             "join": cat.get("join") or "and", "keywords": "|".join(cat.get("keywords") or []),
             "countries": "|".join(mycat.migrate_lang(cat)),
             "countries_exclude": "|".join(cat.get("countries_exclude") or []), "years_mode": years_mode,
@@ -5852,10 +5864,11 @@ def _mycat_fields_from_form(values):
         return [v for v in str(values.get(key) or "").split("|") if v]
     mode = values.get("years_mode")
     genres = [int(g) for g in multi("genres_" + kind) if g.isdigit()]
+    genres_exclude = [int(g) for g in multi("genres_exclude_" + kind) if g.isdigit()]
     # starší stránka z mobilu posílala témata mezi žánry
     keywords = [k for k in multi("genres_" + kind) + multi("keywords") if k in mycat.KEYWORDS][:mycat.MAX_KEYWORDS]
     q = values.get("q")
-    return kind, {"genres": genres, "keywords": list(dict.fromkeys(keywords)), "join": values.get("join"),
+    return kind, {"genres": genres, "genres_exclude": genres_exclude, "keywords": list(dict.fromkeys(keywords)), "join": values.get("join"),
                   "countries": multi("countries"), "countries_exclude": multi("countries_exclude"),
                   "verify": values.get("verify") == "1",
                   "years": year("years", 1, 50) if mode == "last" else None,
@@ -5892,6 +5905,11 @@ def mycat_remote_schema(kind, new, name_auto=True):
     for k in ("movie", "series"):
         if new or k == kind:
             field = {"id": "genres_" + k, "type": "multi", "label": L(30948, "Žánry (nic = všechny)"),
+                     "options": [(str(g), genre_label(n)) for g, n in MYCAT_GENRES[k]]}
+            if new:
+                field["enable"] = ("kind", k)
+            fields.append(field)
+            field = {"id": "genres_exclude_" + k, "type": "multi", "label": L(31144, "Vyloučit žánry (nic = žádné)"),
                      "options": [(str(g), genre_label(n)) for g, n in MYCAT_GENRES[k]]}
             if new:
                 field["enable"] = ("kind", k)

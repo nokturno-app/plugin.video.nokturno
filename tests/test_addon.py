@@ -7428,7 +7428,7 @@ class TestVlastniKatalogy(unittest.TestCase):
         default.STORE.save("mycatlog", {})
         xbmcgui.Window(10000).clearProperty(default.VERIFY_MANUAL_PROP)
 
-    def _vytvor(self, multiselect=((3, 7), (), (0,)), selects=(1, 0, 0, 1, 1, 0), numeric=("1990", ""), name="",
+    def _vytvor(self, multiselect=((3, 7), (), (), (0,)), selects=(1, 0, 0, 1, 1, 0), numeric=("1990", ""), name="",
                 yesno=False):
         # selects: mobil/TV (1 = TV), režim, spojení žánrů, roky (1 = Od–do), řazení, [požadavky na stream], ikona
         with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[list(m) for m in multiselect]), \
@@ -7455,7 +7455,7 @@ class TestVlastniKatalogy(unittest.TestCase):
 
     def test_rezim_se_streamem_se_pta_na_dabing_a_spusti_prvni_davku(self):
         # TV, se streamem, roky Posledních X, řazení, dabing CZ, titulky, Full HD, 5.1, zobrazení, ikona Seznam
-        cat = self._vytvor(multiselect=((0,), (), (), ()), selects=(1, 1, 2, 0, 1, 0, 1, 1, 0, 2), numeric=("3",),
+        cat = self._vytvor(multiselect=((0,), (), (), (), ()), selects=(1, 1, 2, 0, 1, 0, 1, 1, 0, 2), numeric=("3",),
                            yesno=True)[0]
         self.assertEqual((cat["verify"], cat["years"], cat["audio"], cat["q"], cat["surround"], cat["icon"]),
                          (True, 3, "CZ", 3, True, "DefaultVideoPlaylists.png"))
@@ -7467,7 +7467,7 @@ class TestVlastniKatalogy(unittest.TestCase):
     def test_vlastni_nazev_zustane_pri_uprave(self):
         cat = self._vytvor(name="Moje")[0]
         self.assertEqual((cat["name"], cat["name_auto"]), ("Moje", False))
-        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[0], [], [], []]), \
+        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[0], [], [], [], []]), \
                 mock.patch.object(xbmcgui.Dialog, "select", side_effect=[0, 0, 0, 0]), \
                 mock.patch.object(xbmcgui.Dialog, "input", side_effect=lambda h, d="", **k: d):
             new = default.mycat_form("movie", cat)
@@ -7475,14 +7475,14 @@ class TestVlastniKatalogy(unittest.TestCase):
 
     def test_stary_jazyk_se_predvyplni_jako_zeme(self):
         cat = {"id": "k1", "kind": "movie", "name": "Staré", "lang": "cs|sk"}
-        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[], [], None]) as ms, \
+        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[], [], [], None]) as ms, \
                 mock.patch.object(xbmcgui.Dialog, "select", return_value=0):
             default.mycat_form("movie", cat)
-        self.assertEqual(ms.call_args_list[2].kwargs["preselect"], [0, 1])
+        self.assertEqual(ms.call_args_list[3].kwargs["preselect"], [0, 1])
 
     def test_temata_zvlast_od_zanru(self):
         # žánr Komedie + témata Pohádky, Vánoce, Halloween, Zombie (čtvrté se zahodí)
-        cat = self._vytvor(multiselect=((3,), (0, 1, 2, 14), (), ()), selects=(1, 0, 0, 0, 0))[0]
+        cat = self._vytvor(multiselect=((3,), (), (0, 1, 2, 14), (), ()), selects=(1, 0, 0, 0, 0))[0]
         self.assertEqual((cat["genres"], cat["keywords"], cat["countries"]), ([35], ["fairy", "christmas", "halloween"], []))
         self.assertEqual(default.mycat_params(cat), {"with_genres": "35",
                                                      "with_keywords": "3205|329731|358931|351899|207317|3335",
@@ -7514,7 +7514,7 @@ class TestVlastniKatalogy(unittest.TestCase):
     def test_vylouceni_zemi_se_ulozi_a_posle_do_discover(self):
         """P51: bez vybraných zemí se TV dialog ptá na vyloučené; `list_mycat` je pošle jako pseudoparametr."""
         codes = [c for c, _, _ in default.MYCAT_COUNTRIES]
-        cat = self._vytvor(multiselect=((3, 7), (), (), (codes.index("JP"), codes.index("KR"))))[0]
+        cat = self._vytvor(multiselect=((3, 7), (), (), (), (codes.index("JP"), codes.index("KR"))))[0]
         self.assertEqual((cat["countries"], cat["countries_exclude"]), ([], ["JP", "KR"]))
         self.assertIn("bez ", cat["name"])
         xbmcplugin.reset()
@@ -7535,6 +7535,35 @@ class TestVlastniKatalogy(unittest.TestCase):
         self.assertEqual((rec["countries"], rec["countries_exclude"]), (["US"], []))
         rec = default.mycat_record("k1", "movie", {"countries_exclude": ["JP", "xx", "JP"]})
         self.assertEqual(rec["countries_exclude"], ["JP"])
+
+    def test_vylouceni_zanru_se_ulozi_a_posle_do_discover(self):
+        """P107: TV dialog nabídne vyloučení žánrů (bez vybraných) a `list_mycat` pošle `without_genres`."""
+        rest = [g for g, _ in default.MYCAT_GENRES["movie"] if g not in (35, 10751)]
+        cat = self._vytvor(multiselect=((3, 7), (0, 1), (), (0,)))[0]
+        self.assertEqual((cat["genres"], cat["genres_exclude"]), ([35, 10751], rest[:2]))
+        self.assertIn("bez ", cat["name"])
+        xbmcplugin.reset()
+
+        class Dash:
+            calls = []
+
+            def discover(self, ctype, params, page=1):
+                self.calls.append(params)
+                return [{"id": "tt0167331", "name": "Pelíšky", "type": "movie"}], 1
+
+        dash = Dash()
+        default.list_mycat({"dash": dash}, "movie", cat["id"], 1)
+        self.assertEqual(dash.calls[0]["without_genres"], ",".join(str(g) for g in rest[:2]))
+
+    def test_vylouceni_zanru_zruseni_dialogu_necha_puvodni(self):
+        cat = {"id": "k1", "kind": "movie", "name": "Staré", "genres": [35], "genres_exclude": [27]}
+        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[], None, [], [], []]), \
+                mock.patch.object(xbmcgui.Dialog, "select", return_value=0), \
+                mock.patch.object(xbmcgui.Dialog, "input", side_effect=lambda h, d="", **k: d):
+            new = default.mycat_form("movie", cat)
+        self.assertEqual(new["genres_exclude"], [27])   # None u vyloučených žánrů = ponechat
+        rec = default.mycat_record("k1", "movie", {"genres": [35], "genres_exclude": [35, 27, 99999]})
+        self.assertEqual(rec["genres_exclude"], [27])
 
     def test_vypadek_serveru_ohlasi(self):
         cat = self._vytvor()[0]
@@ -7607,6 +7636,19 @@ class TestKatalogZMobilu(unittest.TestCase):
         kind, pole = default._mycat_fields_from_form(vals)
         self.assertEqual(pole["countries_exclude"], ["JP", "KR"])
         self.assertEqual(default.mycat_record("k1", kind, pole)["countries_exclude"], ["JP", "KR"])
+
+    def test_vylouceni_zanru_na_mobilu(self):
+        fields = {f.get("id"): f for f in default.mycat_remote_schema("movie", True)[0]["fields"]}
+        self.assertIn("genres_exclude_movie", fields)
+        self.assertIn("genres_exclude_series", fields)
+        self.assertEqual(fields["genres_exclude_movie"]["enable"], ("kind", "movie"))
+        self.assertEqual(fields["genres_exclude_movie"]["options"], fields["genres_movie"]["options"])
+        self.assertIn("genres_exclude_movie", default.MYCAT_FORM_INPUTS)
+        vals = default._mycat_form_values({"genres": [35], "genres_exclude": [27, 16]}, "movie")
+        self.assertEqual((vals["genres_exclude_movie"], vals["genres_exclude_series"]), ("27|16", ""))
+        kind, pole = default._mycat_fields_from_form(dict(vals, genres_exclude_movie="27|35|16"))
+        self.assertEqual(pole["genres_exclude"], [27, 35, 16])
+        self.assertEqual(default.mycat_record("k1", kind, pole)["genres_exclude"], [27, 16])
 
     def test_razeni_ma_vysvetleni(self):
         """P46: výběr „Zobrazit seřazené podle“ vysvětluje, co která volba znamená (formulář i dialog na TV)."""

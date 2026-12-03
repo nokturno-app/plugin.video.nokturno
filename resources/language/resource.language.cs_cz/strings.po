@@ -3830,3 +3830,7 @@ msgstr "Rozkoukaný film nebo díl se nepustí rovnou na zapamatovaném streamu 
 msgctxt "#31143"
 msgid "This title can only be played – its source does not allow downloading."
 msgstr "Tento titul jde jen přehrát – jeho zdroj stahování nepovoluje."
+
+msgctxt "#31144"
+msgid "Exclude genres (none = no exclusion)"
+msgstr "Vyloučit žánry (nic = žádné)"

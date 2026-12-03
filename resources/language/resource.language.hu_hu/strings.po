@@ -3828,3 +3828,7 @@ msgstr "A megkezdett film vagy rész nem a megjegyzett streamen folytatódik –
 msgctxt "#31143"
 msgid "This title can only be played – its source does not allow downloading."
 msgstr "Ezt a címet csak lejátszani lehet – a forrása nem engedi a letöltést."
+
+msgctxt "#31144"
+msgid "Exclude genres (none = no exclusion)"
+msgstr "Műfajok kizárása (semmi = nincs kizárás)"
