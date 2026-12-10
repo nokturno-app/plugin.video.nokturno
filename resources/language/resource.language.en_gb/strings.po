@@ -3834,3 +3834,27 @@ msgstr ""
 msgctxt "#31144"
 msgid "Exclude genres (none = no exclusion)"
 msgstr ""
+
+msgctxt "#31145"
+msgid "Collection"
+msgstr ""
+
+msgctxt "#31146"
+msgid "The movie is not part of any collection"
+msgstr ""
+
+msgctxt "#31147"
+msgid "My Trakt lists"
+msgstr ""
+
+msgctxt "#31148"
+msgid "Lists you built on Trakt.tv."
+msgstr ""
+
+msgctxt "#31149"
+msgid "You have no custom lists on Trakt"
+msgstr ""
+
+msgctxt "#31150"
+msgid "Streaming services (none = all)"
+msgstr ""

@@ -43,6 +43,22 @@ def pick_keys(client_id, client_secret, dash=None):
     return dash.trakt_key() if dash is not None else ("", "")
 
 
+def _entry_item(entry, kind):
+    """Položka seznamu Traktu (`{"movie"|"show": {...}}`) → zjednodušený tvar; bez IMDb id None."""
+    node = entry.get("movie") or entry.get("show") or {}
+    ids = node.get("ids") or {}
+    if not ids.get("imdb"):
+        return None
+    return {
+        "id": ids["imdb"],
+        "type": kind,
+        "title": node.get("title") or "",
+        "year": node.get("year"),
+        "listed_at": entry.get("listed_at") or "",
+        "trakt": ids.get("trakt"),
+    }
+
+
 class TraktApi:
     def __init__(self, client_id, client_secret, tokens=None, on_tokens=None):
         self.client_id = (client_id or "").strip()
@@ -125,21 +141,27 @@ class TraktApi:
         Vrací zjednodušené položky s IMDb id, které umí Nokturno hledat.
         """
         items = self._request(f"/sync/watchlist/{kind}?extended=full") or []
+        return [o for o in (_entry_item(e, "movie" if kind == "movies" else "series") for e in items) if o]
+
+    def lists(self):
+        """Vlastní seznamy uživatele na Traktu: `[{"id", "slug", "name", "count"}]` (`id` = Trakt id seznamu)."""
         out = []
-        for entry in items:
-            node = entry.get("movie") or entry.get("show") or {}
-            ids = node.get("ids") or {}
-            imdb = ids.get("imdb")
-            if not imdb:
-                continue
-            out.append({
-                "id": imdb,
-                "type": "movie" if kind == "movies" else "series",
-                "title": node.get("title") or "",
-                "year": node.get("year"),
-                "listed_at": entry.get("listed_at") or "",
-                "trakt": ids.get("trakt"),
-            })
+        for entry in self._request("/users/me/lists") or []:
+            ids = entry.get("ids") or {}
+            if ids.get("trakt"):
+                out.append({"id": ids["trakt"], "slug": ids.get("slug") or "", "name": entry.get("name") or "",
+                            "count": entry.get("item_count") or 0})
+        return out
+
+    def list_items(self, list_id):
+        """Filmy a seriály z vlastního seznamu, tvar jako `watchlist()`; bez IMDb id se vynechají."""
+        entries = self._request(f"/users/me/lists/{int(list_id)}/items/movie,show") or []
+        out = []
+        for entry in entries:
+            kind = "movie" if entry.get("type") == "movie" else "series" if entry.get("type") == "show" else ""
+            item = kind and _entry_item(entry, kind)
+            if item:
+                out.append(item)
         return out
 
     def watchlist_change(self, add, items):

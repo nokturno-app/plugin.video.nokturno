@@ -1137,7 +1137,7 @@ class TraktPuller:
                 trakt = get_trakt(self.store)
                 if not trakt:
                     return
-                n = trakt_pull.pull(self.store, trakt)
+                n = trakt_pull.pull(self.store, trakt, log=log)
                 if n:
                     log(f"Trakt: přijato {n} zhlédnutých/rozkoukaných/do Mého seznamu")
                     xbmcgui.Window(10000).setProperty(SYNC_PROP, "1")

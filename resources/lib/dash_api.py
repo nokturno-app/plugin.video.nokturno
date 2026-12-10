@@ -56,7 +56,7 @@ DISCOVER_MAX_PAGE = 10
 # parametry vlastního katalogu, které server přijme (bílá listina `tmdb_discover` na serveru je širší)
 DISCOVER_PARAMS = {
     "with_genres": re.compile(r"^[0-9]{1,6}([,|][0-9]{1,6}){0,9}$"),
-    "without_genres": re.compile(r"^[0-9]{1,6}(,[0-9]{1,6}){0,9}$"),
+    "without_genres": re.compile(r"^[0-9]{1,6}(,[0-9]{1,6}){0,19}$"),
     "with_keywords": re.compile(r"^[0-9]{1,7}([,|][0-9]{1,7}){0,9}$"),
     "with_original_language": re.compile(r"^[a-z]{2}(\|[a-z]{2}){0,9}$"),
     "with_origin_country": re.compile(r"^[A-Z]{2}(\|[A-Z]{2}){0,4}$"),
@@ -66,6 +66,8 @@ DISCOVER_PARAMS = {
     "vote_average_gte": re.compile(r"^[0-9](\.[0-9])?$"),
     "vote_count_gte": re.compile(r"^[0-9]{1,5}$"),
     "with_release_type": re.compile(r"^[1-6](\|[1-6]){0,5}$"),
+    "with_watch_providers": re.compile(r"^[0-9]{1,5}(\|[0-9]{1,5}){0,9}$"),
+    "watch_region": re.compile(r"^[A-Z]{2}$"),
 }
 # pseudoparametr jádra (`mycat.params`): položky s některou z těchto zemí původu se vyřadí u klienta; na server ani
 # do TMDB nejde (server by vrátil 400, TMDB discover `without_origin_country` nemá)

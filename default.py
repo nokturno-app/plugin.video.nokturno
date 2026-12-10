@@ -1251,6 +1251,16 @@ def similar_context(ctype, item_id):
     return [(L(30482, "Podobné tituly"), cmd)]
 
 
+def collection_context(item_id):
+    """„Kolekce“ (všechny díly filmové série) v kontextovém menu filmu – jen s vlastním klíčem TMDB
+    a u titulů s IMDb id."""
+    if not IMDB_ID_RE.match(str(item_id or "")) or get_tmdb() is None:
+        return []
+    url = build_url(action="collection", id=item_id)
+    cmd = f"Container.Update({url})" if browsing_nokturno() else f"ActivateWindow(Videos,{url},return)"
+    return [(L(31145, "Kolekce"), cmd)]
+
+
 def episodes_context(series_id, season, alt=None):
     """„Seznam dílů“ v kontextovém menu dílu – z Pokračovat ve sledování se jinak k jinému dílu
     než dalšímu na řadě nedalo dostat (Discord 2026-09-28)."""
@@ -1756,7 +1766,8 @@ def add_meta_item(meta, ctype, alt=None, tag_source=False, label=None):
     li.setArt(art_for(meta))
     fill_info(li, meta, ctype)
     fav = fav_context(meta["id"], ctype, alt=alt)
-    similar = similar_context(ctype, meta["id"]) + [watch_context(ctype, meta["id"], alt)]
+    similar = (similar_context(ctype, meta["id"]) + (collection_context(meta["id"]) if ctype == "movie" else [])
+               + [watch_context(ctype, meta["id"], alt)])
     if ctype == "series":
         li.addContextMenuItems([fav] + similar)
         xbmcplugin.addDirectoryItem(HANDLE, build_url(action="seasons", id=meta["id"], alt=alt), li, isFolder=True)
@@ -1852,7 +1863,8 @@ def add_snapshot_item(key, snap, extra_context=None):
         xbmcplugin.addDirectoryItem(HANDLE, build_url(action="seasons", id=key, alt=snap.get("alt")), li, isFolder=True)
         return
     kind = "series" if snap.get("season") is not None else "movie"
-    similar = similar_context("movie", key) + [watch_context("movie", key, snap.get("alt"))] if kind == "movie" else []
+    similar = (similar_context("movie", key) + collection_context(key)
+               + [watch_context("movie", key, snap.get("alt"))]) if kind == "movie" else []
     if kind == "series":
         ctx += episodes_context(snap.get("series"), snap.get("season"), snap.get("alt"))
     apply_watched(li, key, ctx + streams_context(kind, key, snap.get("series"), snap.get("alt")) + similar)
@@ -5615,6 +5627,7 @@ def mycat_record(cid, kind, fields, name=None, name_auto=True):
            "join": "or" if fields.get("join") == "or" else "and",
            "countries": mycat.countries_of(fields),
            "countries_exclude": mycat.countries_exclude_of(dict(fields, countries=mycat.countries_of(fields))),
+           "providers": mycat.providers_of(fields),
            "year_from": fields.get("year_from"), "year_to": fields.get("year_to"), "years": fields.get("years"),
            "sort": fields.get("sort") if fields.get("sort") in [s for s, _, _ in MYCAT_SORTS] else "popularity.desc",
            "verify": bool(fields.get("verify")),
@@ -5709,6 +5722,12 @@ def mycat_form(ctype, cat=None):
         if chosen is None:
             return None
         exclude = [codes[i] for i in chosen]
+    pids = [pid for pid, _ in mycat.PROVIDERS]
+    chosen = dlg.multiselect(L(31150, "Služby (nic = všechny)"), [name for _, name in mycat.PROVIDERS],
+                             preselect=[i for i, pid in enumerate(pids) if pid in mycat.providers_of(cat)])
+    if chosen is None:
+        return None
+    providers = [pids[i] for i in chosen]
     years = year_from = year_to = None
     mode = dlg.select(L(30767, "Roky"), [L(30768, "Bez omezení"), L(30769, "Od–do"), L(30770, "Posledních X let")],
                       preselect=2 if cat.get("years") else 1 if cat.get("year_from") or cat.get("year_to") else 0)
@@ -5727,7 +5746,7 @@ def mycat_form(ctype, cat=None):
     if sort is None:
         return None
     fields = {"genres": picked, "keywords": keywords, "join": join, "countries": countries,
-              "countries_exclude": exclude, "genres_exclude": genres_exclude, "years": years,
+              "countries_exclude": exclude, "genres_exclude": genres_exclude, "providers": providers, "years": years,
               "year_from": year_from, "year_to": year_to, "sort": sort, "verify": verify}
     if verify:
         tracks = [v for v, _, _ in MYCAT_TRACK_LABELS]
@@ -5829,7 +5848,7 @@ def mycat_batch(cat_id):
 
 MYCAT_FORM_INPUTS = ("kind", "verify", "genres_movie", "genres_series", "genres_exclude_movie", "genres_exclude_series",
                      "keywords", "join", "countries",
-                     "countries_exclude", "years_mode", "year_from", "year_to", "years", "audio", "subs", "q", "surround")
+                     "countries_exclude", "providers", "years_mode", "year_from", "year_to", "years", "audio", "subs", "q", "surround")
 
 
 def _mycat_form_values(cat, kind):
@@ -5845,7 +5864,8 @@ def _mycat_form_values(cat, kind):
             "genres_exclude_series": genres_ex if kind == "series" else "",
             "join": cat.get("join") or "and", "keywords": "|".join(cat.get("keywords") or []),
             "countries": "|".join(mycat.migrate_lang(cat)),
-            "countries_exclude": "|".join(cat.get("countries_exclude") or []), "years_mode": years_mode,
+            "countries_exclude": "|".join(cat.get("countries_exclude") or []),
+            "providers": "|".join(mycat.providers_of(cat)), "years_mode": years_mode,
             "year_from": num(cat.get("year_from")), "year_to": num(cat.get("year_to")), "years": num(cat.get("years")),
             "sort": cat.get("sort") or "popularity.desc", "audio": cat.get("audio") or "", "subs": cat.get("subs") or "",
             "q": str(mycat.norm_quality(cat.get("q"))), "surround": "true" if cat.get("surround") else "false",
@@ -5870,7 +5890,7 @@ def _mycat_fields_from_form(values):
     q = values.get("q")
     return kind, {"genres": genres, "genres_exclude": genres_exclude, "keywords": list(dict.fromkeys(keywords)), "join": values.get("join"),
                   "countries": multi("countries"), "countries_exclude": multi("countries_exclude"),
-                  "verify": values.get("verify") == "1",
+                  "providers": multi("providers"), "verify": values.get("verify") == "1",
                   "years": year("years", 1, 50) if mode == "last" else None,
                   "year_from": year("year_from") if mode == "range" else None,
                   "year_to": year("year_to") if mode == "range" else None,
@@ -5923,6 +5943,8 @@ def mycat_remote_schema(kind, new, name_auto=True):
          "options": [(code, L(sid, fb)) for code, sid, fb in MYCAT_COUNTRIES]},
         {"id": "countries_exclude", "type": "multi", "label": L(31118, "Vyloučit země (nic = žádné)"),
          "options": [(code, L(sid, fb)) for code, sid, fb in MYCAT_COUNTRIES]},
+        {"id": "providers", "type": "multi", "label": L(31150, "Služby (nic = všechny)"),
+         "options": list(mycat.PROVIDERS)},
         {"id": "years_mode", "type": "choice", "label": L(30767, "Roky"),
          "options": [("none", L(30768, "Bez omezení")), ("range", L(30769, "Od–do")),
                      ("last", L(30770, "Posledních X let"))]},
@@ -6923,9 +6945,54 @@ def list_favourites():
     # z hlavního menu sem — patří k „mým“ titulům a synchronizuje se s nimi
     folder_item(L(30064), build_url(action="recent"), icon="DefaultRecentlyAddedMovies.png",
                 info=L(31096, "Filmy a seriály, které jsi naposledy přehrával."))
+    trakt = get_trakt()
+    if trakt is not None and trakt.logged_in():
+        folder_item(L(31147, "Moje seznamy na Traktu"), build_url(action="trakt_lists"),
+                    icon="DefaultVideoPlaylists.png", info=L(31148, "Seznamy, které sis sestavil na Trakt.tv."))
     if sync_targets():
         folder_item(L(30184, "Synchronizovat teď"), build_url(action="sync_now"), icon="DefaultAddonsUpdates.png",
                     info=L(31097, "Srovná seznam a rozkoukaná videa s ostatními tvými zařízeními."))
+    xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
+
+
+def list_trakt_lists():
+    """Vlastní seznamy z Trakt.tv jako složky; položky seznamu viz `list_trakt_list`."""
+    trakt = get_trakt()
+    lists = []
+    if trakt is not None and trakt.logged_in():
+        try:
+            lists = trakt.lists()
+            if not lists:
+                notify(L(31149, "Na Traktu nemáš žádné vlastní seznamy"), xbmcgui.NOTIFICATION_INFO, 3000)
+        except TraktError as e:
+            log_error(e)
+            notify(describe_error(e), xbmcgui.NOTIFICATION_ERROR)
+    for entry in lists:
+        folder_item(f"{entry['name']} ({entry['count']})", build_url(action="trakt_list", list=entry["id"]),
+                    icon="DefaultVideoPlaylists.png")
+    xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
+
+
+def list_trakt_list(apis, list_id):
+    """Filmy a seriály z jednoho vlastního seznamu na Traktu (smíšený seznam vypíše obojí)."""
+    trakt = get_trakt()
+    items = []
+    if trakt is not None and trakt.logged_in():
+        try:
+            items = trakt.list_items(list_id)
+        except (TraktError, ValueError) as e:
+            log_error(e)
+            notify(describe_error(e), xbmcgui.NOTIFICATION_ERROR)
+    set_content("movies")
+    for ctype in ("movie", "series"):
+        group = [{"id": i["id"], "type": i["type"], "name": i["title"], "year": i["year"]}
+                 for i in items if i["type"] == ctype]
+        if not group:
+            continue
+        enrich(group, apis["luna"], STORE, ctype, tmdb=get_tmdb())
+        rate(group, ctype)
+        for m in group:
+            add_meta_item(m, ctype)
     xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
 
 
@@ -7814,6 +7881,25 @@ def list_similar(apis, ctype, item_id):
     xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
 
 
+def list_collection(apis, item_id):
+    """Kolekce filmu (všechny díly série) přímo z TMDB – jen s vlastním klíčem, jinak se položka v menu nenabídne."""
+    items = []
+    tmdb = apis.get("tmdb")
+    if tmdb is not None:
+        try:
+            items = tmdb.collection(item_id)
+        except TmdbError as e:
+            log_error(e)
+            items = []
+    set_content("movies")
+    if not items:
+        notify(L(31146, "Film nepatří do žádné kolekce"), xbmcgui.NOTIFICATION_INFO, 3000)
+    rate(items, "movie")
+    for m in items:
+        add_meta_item(m, "movie")
+    xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
+
+
 TV_KINDS = ("", "movie", "series")
 
 
@@ -8492,6 +8578,8 @@ def cztor_pair():
         return
     ADDON.setSetting("cz_enabled", "true")
     STORE.clear_cache()   # seznamy streamů bez CZtor jinak drží 72 h
+    # menu čte stav účtů z `accounts.json` (12 h), bez obnovy ukazovalo po spárování dál „zařízení není spárované“
+    refresh_accounts_after_test()
     cztor_status()
 
 
@@ -8515,6 +8603,7 @@ def cztor_status():
 
 def cztor_logout():
     cztor_client().logout()
+    refresh_accounts_after_test()   # menu jinak půl dne ukazuje starý stav účtu
     notify(L(30570, "CZtor odhlášen."))
 
 
@@ -8583,6 +8672,7 @@ def router(query):
         "remove_progress": lambda: remove_progress(p["id"], p.get("series")),
         "search": lambda: search_menu(p.get("type") or p.get("kind") or "any"),
         "favourites": list_favourites,
+        "trakt_lists": list_trakt_lists,
         "watchlist": list_watch,
         "watch_flag": lambda: watch_flag(p["id"]),
         "watch_req": lambda: watch_requirements(p["id"]),
@@ -8726,6 +8816,10 @@ def router(query):
             _tlacitko(lambda: None)
         elif action == "similar":
             list_similar(apis, p.get("type", "movie"), p.get("id", ""))
+        elif action == "trakt_list":
+            list_trakt_list(apis, p.get("list", ""))
+        elif action == "collection":
+            list_collection(apis, p.get("id", ""))
         elif action == "tv":
             list_tv(apis, p.get("date", ""), p.get("kind", ""), p.get("channel", ""))
         elif action == "genres":

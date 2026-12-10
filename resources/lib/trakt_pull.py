@@ -28,9 +28,12 @@ from datetime import datetime
 from favprune import started_since_added
 from store import WATCHED_MAX
 
-STATE = "trakt_pull"     # trakt_pull.json: {"activities": {...}, "history_at": ISO, "full": True, kurzor history_*}
+STATE = "trakt_pull"     # trakt_pull.json: {"activities": {...}, "history_at": ISO, "full": FULL_VERSION, kurzor history_*}
 FIRST_DAYS = 90          # jen rozkoukané (`apply_playback`): starší pauzy se nepřenášejí
 HISTORY_FROM = "2010-01-01T00:00:00.000Z"   # Trakt dřív neexistoval: napoprvé se bere celá historie
+# stav ze 12.11.x má `full=True`, ale historie mohla být oříznutá stropem 5000 (`WATCHED_MAX`) → jednou se
+# načte celá znovu (existující záznamy přepíše jen novější `ts`, nic se nezdvojí)
+FULL_VERSION = 2
 MAX_PAGES = 10           # po 100 záznamech; delší přírůstek dožene další kolo
 SAME_POS = 60            # s — rozdíl pozice, který se bere jako ozvěna vlastního scrobble
 
@@ -180,21 +183,24 @@ def mirror_watchlist(store, trakt):
     return n
 
 
-def pull(store, trakt, now=None):
+def pull(store, trakt, now=None, log=None):
     """Jedno kolo. Vrací počet přijatých záznamů (zhlédnuté, rozkoukané, Můj seznam);
     výjimky Traktu (`TraktError`) letí ven. Dlouhá historie se čte po `MAX_PAGES` stránkách na kolo
-    a stav drží kurzor (`history_page`, `history_start`, `history_newest`), dokud se nedočte."""
+    a stav drží kurzor (`history_page`, `history_start`, `history_newest`), dokud se nedočte.
+    `log` (volitelně, funkce s jedním řetězcem) hlásí průběh čtení historie."""
     now = int(now or time.time())
     state = store.reload(STATE, {}) or {}
     raw = trakt.last_activities()
     act, wl = _activities(raw), _watchlist(raw)
     n = 0
-    # bez `full` (stav z doby 90denního limitu) se historie doplní hned, i když se na Traktu nic nezměnilo
-    if act != state.get("activities") or not state.get("full"):
+    # bez `full` (stav z doby 90denního limitu) nebo se starou verzí `full` se historie doplní hned,
+    # i když se na Traktu nic nezměnilo
+    full = state.get("full") == FULL_VERSION
+    if act != state.get("activities") or not full:
         page0 = int(state.get("history_page") or 0)
         if page0:   # rozečtená historie: pokračuje se tam, kde minulé kolo skončilo
             start = state.get("history_start") or HISTORY_FROM
-        elif not state.get("full"):   # napoprvé a jednorázově u stávajících stavů bez `full`: celá historie
+        elif not full:   # napoprvé a jednorázově u stávajících stavů bez aktuálního `full`: celá historie
             start = HISTORY_FROM
         else:
             start = state.get("history_at") or HISTORY_FROM
@@ -221,8 +227,13 @@ def pull(store, trakt, now=None):
             state = dict(state, history_page=last + 1, history_start=start, history_newest=newest)
         else:
             state = {k: v for k, v in state.items() if k not in ("history_page", "history_start", "history_newest")}
-            state.update(activities=act, full=True, history_at=_iso(newest + 1) if newest else start)
+            state.update(activities=act, full=FULL_VERSION, history_at=_iso(newest + 1) if newest else start)
         store.save(STATE, state)
+        if log:
+            if plna:
+                log(f"Trakt: historie – stránky {page0 or 1}–{last}, {len(events)} záznamů, pokračuje se dalším kolem")
+            else:
+                log(f"Trakt: historie dočtena ({len(events)} záznamů v tomto kole)")
     mirrored = 0
     # Watchlist až po historii: díl zhlédnutý jinde (Stremio) musí být v `watched` dřív,
     # než se rozhodne o seriálu, který kvůli němu Trakt z Watchlistu vyhodil

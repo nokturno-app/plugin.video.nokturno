@@ -3834,3 +3834,27 @@ msgstr "Tento titul jde jen přehrát – jeho zdroj stahování nepovoluje."
 msgctxt "#31144"
 msgid "Exclude genres (none = no exclusion)"
 msgstr "Vyloučit žánry (nic = žádné)"
+
+msgctxt "#31145"
+msgid "Collection"
+msgstr "Kolekce"
+
+msgctxt "#31146"
+msgid "The movie is not part of any collection"
+msgstr "Film nepatří do žádné kolekce"
+
+msgctxt "#31147"
+msgid "My Trakt lists"
+msgstr "Moje seznamy na Traktu"
+
+msgctxt "#31148"
+msgid "Lists you built on Trakt.tv."
+msgstr "Seznamy, které sis sestavil na Trakt.tv."
+
+msgctxt "#31149"
+msgid "You have no custom lists on Trakt"
+msgstr "Na Traktu nemáš žádné vlastní seznamy"
+
+msgctxt "#31150"
+msgid "Streaming services (none = all)"
+msgstr "Služby (nic = všechny)"

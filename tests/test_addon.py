@@ -3186,6 +3186,103 @@ class TestObsahZDashboardu(unittest.TestCase):
         default.list_similar({"tmdb": Tmdb(), "dash": dash}, "movie", "tt0133093")
         self.assertEqual(len(xbmcplugin.urls()), 1)
 
+    def test_kolekce_v_kontextu_jen_s_klicem_tmdb_a_imdb_id(self):
+        with mock.patch.dict(xbmcaddon.settings, {"tmdb_api_key": "k"}):
+            self.assertEqual(default.collection_context("sosac2_123"), [])
+            label, cmd = default.collection_context("tt0133093")[0]
+            self.assertEqual(label, "Kolekce")
+            self.assertEqual(params_of(cmd[len("ActivateWindow(Videos,"):-len(",return)")]),
+                             {"action": "collection", "id": "tt0133093"})
+        with mock.patch.dict(xbmcaddon.settings, {"tmdb_api_key": ""}):
+            self.assertEqual(default.collection_context("tt0133093"), [])
+
+    def test_kolekce_jen_u_filmu(self):
+        meta = {"id": "tt0133093", "name": "Matrix", "type": "movie"}
+        with mock.patch.dict(xbmcaddon.settings, {"tmdb_api_key": "k"}):
+            for ctype, want in (("movie", True), ("series", False)):
+                xbmcplugin.reset()
+                default.add_meta_item(meta, ctype)
+                menu = xbmcplugin.items[0][2].context
+                self.assertEqual(any(label == "Kolekce" for label, _cmd in menu), want, ctype)
+
+    def test_kolekce_vypis_a_prazdno(self):
+        class Tmdb:
+            def __init__(self, items=(), error=None):
+                self.items, self.error = items, error
+
+            def collection(self, item_id):
+                if self.error:
+                    raise self.error
+                return list(self.items)
+
+        film = {"id": "tt0234215", "name": "Matrix Reloaded", "type": "movie"}
+        default.list_collection({"tmdb": Tmdb([film])}, "tt0133093")
+        self.assertEqual([params_of(u).get("id") for u in xbmcplugin.urls()], ["tt0234215"])
+        for tmdb in (Tmdb(), Tmdb(error=default.TmdbError("klíč"))):
+            xbmcplugin.reset()
+            with mock.patch.object(default, "notify") as notify:
+                default.list_collection({"tmdb": tmdb}, "tt0133093")
+            self.assertEqual(xbmcplugin.urls(), [])
+            self.assertIn("Film nepatří do žádné kolekce", notify.call_args.args[0])
+            self.assertFalse(xbmcplugin.ended[-1]["cacheToDisc"])
+
+    class FakeTrakt:
+        def __init__(self, lists=(), items=(), error=None, in_=True):
+            self._lists, self._items, self.error, self.in_ = lists, items, error, in_
+
+        def logged_in(self):
+            return self.in_
+
+        def lists(self):
+            if self.error:
+                raise self.error
+            return list(self._lists)
+
+        def list_items(self, list_id):
+            if self.error:
+                raise self.error
+            return list(self._items)
+
+    def test_trakt_seznamy_slozky(self):
+        trakt = self.FakeTrakt(lists=[{"id": 555, "slug": "vanoce", "name": "Vánoce", "count": 12}])
+        with mock.patch.object(default, "get_trakt", return_value=trakt):
+            default.list_trakt_lists()
+        self.assertEqual([(params_of(u), li.getLabel()) for _h, u, li, _f in xbmcplugin.items],
+                         [({"action": "trakt_list", "list": "555"}, "Vánoce (12)")])
+        self.assertFalse(xbmcplugin.ended[-1]["cacheToDisc"])
+
+    def test_trakt_seznamy_prazdno_a_chyba(self):
+        for trakt, text in ((self.FakeTrakt(), "Na Traktu nemáš žádné vlastní seznamy"),
+                            (self.FakeTrakt(error=default.TraktError("HTTP 500")), "Trakt.tv")):
+            xbmcplugin.reset()
+            with mock.patch.object(default, "get_trakt", return_value=trakt), \
+                    mock.patch.object(default, "notify") as notify:
+                default.list_trakt_lists()
+            self.assertEqual(xbmcplugin.urls(), [])
+            self.assertIn(text, notify.call_args.args[0])
+            self.assertEqual(notify.call_count, 1)
+
+    def test_trakt_seznam_smisene_filmy_i_serialy(self):
+        trakt = self.FakeTrakt(items=[
+            {"id": "tt0133093", "type": "movie", "title": "Matrix", "year": 1999},
+            {"id": "tt5753856", "type": "series", "title": "Dark", "year": 2017}])
+        zadano = []
+        with mock.patch.object(default, "get_trakt", return_value=trakt), \
+                mock.patch.object(default, "enrich", side_effect=lambda g, l, st, ctype, tmdb=None: zadano.append(
+                    (ctype, [m["name"] for m in g]))), \
+                mock.patch.object(default, "rate"):
+            default.list_trakt_list({"luna": None}, "555")
+        self.assertEqual(zadano, [("movie", ["Matrix"]), ("series", ["Dark"])])
+        self.assertEqual([params_of(u)["action"] for u in xbmcplugin.urls()], ["play", "seasons"])
+        self.assertFalse(xbmcplugin.ended[-1]["cacheToDisc"])
+
+    def test_trakt_slozka_v_seznamu_jen_po_prihlaseni(self):
+        for trakt, want in ((self.FakeTrakt(), True), (self.FakeTrakt(in_=False), False), (None, False)):
+            xbmcplugin.reset()
+            with mock.patch.object(default, "get_trakt", return_value=trakt):
+                default.list_favourites()
+            self.assertEqual(any(params_of(u).get("action") == "trakt_lists" for u in xbmcplugin.urls()), want)
+
     def tv_data(self):
         now = int(time.time())
         return {"today": "2026-09-17", "date": "2026-09-18", "dates": ["2026-09-17", "2026-09-18"],
@@ -3274,12 +3371,15 @@ class TestCztor(unittest.TestCase):
 
     def test_parovani_pinem(self):
         fake = FakeCztor()
+        xbmcgui.Window(10000).clearProperty(default.ACCOUNTS_TRIGGER_PROP)
         with mock.patch.object(default, "cztor_client", return_value=fake), \
                 mock.patch.object(default.MONITOR, "waitForAbort", return_value=False):
             default.router("action=cztor_pair")
         self.assertEqual(xbmcaddon.settings.get("cz_enabled"), "true")
         self.assertFalse(fake.polls, "čekalo se, dokud PIN nepotvrdil")
         self.assertIn("Basic", xbmcgui.oks[-1][1])
+        self.assertEqual(xbmcgui.Window(10000).getProperty(default.ACCOUNTS_TRIGGER_PROP), "1",
+                         "po spárování se obnoví stav účtů v menu")
 
     def test_neaktivni_predplatne_se_ukaze(self):
         fake = FakeCztor(active=False)
@@ -3290,9 +3390,11 @@ class TestCztor(unittest.TestCase):
 
     def test_odhlaseni(self):
         fake = FakeCztor()
+        xbmcgui.Window(10000).clearProperty(default.ACCOUNTS_TRIGGER_PROP)
         with mock.patch.object(default, "cztor_client", return_value=fake):
             default.router("action=cztor_logout")
         self.assertTrue(fake.logged_out)
+        self.assertEqual(xbmcgui.Window(10000).getProperty(default.ACCOUNTS_TRIGGER_PROP), "1")
         self.assertEqual(len(xbmcgui.notifications), 1)
 
     def test_stream_cztor_ma_barevny_stitek(self):
@@ -7089,7 +7191,9 @@ class TestStahovaniZTraktu(unittest.TestCase):
         return pull
 
     def test_prijate_hned_synchronizuje(self):
-        self.run_tick(object()).assert_called_once()
+        pull = self.run_tick(object())
+        pull.assert_called_once()
+        self.assertIs(pull.call_args.kwargs.get("log"), service.log, "průběh Traktu jde do logu")
         self.assertEqual(xbmcgui.Window(10000).getProperty(service.SYNC_PROP), "1")
 
     def test_vypnuto_v_nastaveni(self):
@@ -7428,7 +7532,7 @@ class TestVlastniKatalogy(unittest.TestCase):
         default.STORE.save("mycatlog", {})
         xbmcgui.Window(10000).clearProperty(default.VERIFY_MANUAL_PROP)
 
-    def _vytvor(self, multiselect=((3, 7), (), (), (0,)), selects=(1, 0, 0, 1, 1, 0), numeric=("1990", ""), name="",
+    def _vytvor(self, multiselect=((3, 7), (), (), (0,), ()), selects=(1, 0, 0, 1, 1, 0), numeric=("1990", ""), name="",
                 yesno=False):
         # selects: mobil/TV (1 = TV), režim, spojení žánrů, roky (1 = Od–do), řazení, [požadavky na stream], ikona
         with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[list(m) for m in multiselect]), \
@@ -7455,7 +7559,7 @@ class TestVlastniKatalogy(unittest.TestCase):
 
     def test_rezim_se_streamem_se_pta_na_dabing_a_spusti_prvni_davku(self):
         # TV, se streamem, roky Posledních X, řazení, dabing CZ, titulky, Full HD, 5.1, zobrazení, ikona Seznam
-        cat = self._vytvor(multiselect=((0,), (), (), (), ()), selects=(1, 1, 2, 0, 1, 0, 1, 1, 0, 2), numeric=("3",),
+        cat = self._vytvor(multiselect=((0,), (), (), (), (), ()), selects=(1, 1, 2, 0, 1, 0, 1, 1, 0, 2), numeric=("3",),
                            yesno=True)[0]
         self.assertEqual((cat["verify"], cat["years"], cat["audio"], cat["q"], cat["surround"], cat["icon"]),
                          (True, 3, "CZ", 3, True, "DefaultVideoPlaylists.png"))
@@ -7467,7 +7571,7 @@ class TestVlastniKatalogy(unittest.TestCase):
     def test_vlastni_nazev_zustane_pri_uprave(self):
         cat = self._vytvor(name="Moje")[0]
         self.assertEqual((cat["name"], cat["name_auto"]), ("Moje", False))
-        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[0], [], [], [], []]), \
+        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[0], [], [], [], [], []]), \
                 mock.patch.object(xbmcgui.Dialog, "select", side_effect=[0, 0, 0, 0]), \
                 mock.patch.object(xbmcgui.Dialog, "input", side_effect=lambda h, d="", **k: d):
             new = default.mycat_form("movie", cat)
@@ -7482,7 +7586,7 @@ class TestVlastniKatalogy(unittest.TestCase):
 
     def test_temata_zvlast_od_zanru(self):
         # žánr Komedie + témata Pohádky, Vánoce, Halloween, Zombie (čtvrté se zahodí)
-        cat = self._vytvor(multiselect=((3,), (), (0, 1, 2, 14), (), ()), selects=(1, 0, 0, 0, 0))[0]
+        cat = self._vytvor(multiselect=((3,), (), (0, 1, 2, 14), (), (), ()), selects=(1, 0, 0, 0, 0))[0]
         self.assertEqual((cat["genres"], cat["keywords"], cat["countries"]), ([35], ["fairy", "christmas", "halloween"], []))
         self.assertEqual(default.mycat_params(cat), {"with_genres": "35",
                                                      "with_keywords": "3205|329731|358931|351899|207317|3335",
@@ -7514,7 +7618,7 @@ class TestVlastniKatalogy(unittest.TestCase):
     def test_vylouceni_zemi_se_ulozi_a_posle_do_discover(self):
         """P51: bez vybraných zemí se TV dialog ptá na vyloučené; `list_mycat` je pošle jako pseudoparametr."""
         codes = [c for c, _, _ in default.MYCAT_COUNTRIES]
-        cat = self._vytvor(multiselect=((3, 7), (), (), (), (codes.index("JP"), codes.index("KR"))))[0]
+        cat = self._vytvor(multiselect=((3, 7), (), (), (), (codes.index("JP"), codes.index("KR")), ()))[0]
         self.assertEqual((cat["countries"], cat["countries_exclude"]), ([], ["JP", "KR"]))
         self.assertIn("bez ", cat["name"])
         xbmcplugin.reset()
@@ -7539,7 +7643,7 @@ class TestVlastniKatalogy(unittest.TestCase):
     def test_vylouceni_zanru_se_ulozi_a_posle_do_discover(self):
         """P107: TV dialog nabídne vyloučení žánrů (bez vybraných) a `list_mycat` pošle `without_genres`."""
         rest = [g for g, _ in default.MYCAT_GENRES["movie"] if g not in (35, 10751)]
-        cat = self._vytvor(multiselect=((3, 7), (0, 1), (), (0,)))[0]
+        cat = self._vytvor(multiselect=((3, 7), (0, 1), (), (0,), ()))[0]
         self.assertEqual((cat["genres"], cat["genres_exclude"]), ([35, 10751], rest[:2]))
         self.assertIn("bez ", cat["name"])
         xbmcplugin.reset()
@@ -7557,13 +7661,29 @@ class TestVlastniKatalogy(unittest.TestCase):
 
     def test_vylouceni_zanru_zruseni_dialogu_necha_puvodni(self):
         cat = {"id": "k1", "kind": "movie", "name": "Staré", "genres": [35], "genres_exclude": [27]}
-        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[], None, [], [], []]), \
+        with mock.patch.object(xbmcgui.Dialog, "multiselect", side_effect=[[], None, [], [], [], []]), \
                 mock.patch.object(xbmcgui.Dialog, "select", return_value=0), \
                 mock.patch.object(xbmcgui.Dialog, "input", side_effect=lambda h, d="", **k: d):
             new = default.mycat_form("movie", cat)
         self.assertEqual(new["genres_exclude"], [27])   # None u vyloučených žánrů = ponechat
         rec = default.mycat_record("k1", "movie", {"genres": [35], "genres_exclude": [35, 27, 99999]})
         self.assertEqual(rec["genres_exclude"], [27])
+
+    def test_sluzby_se_ulozi_a_posunou_do_discover(self):
+        """Krok „Služby“ v průvodci i ve formuláři z mobilu; parametry pro discover nesou `with_watch_providers` a `watch_region`."""
+        cat = self._vytvor(multiselect=((3, 7), (), (), (0,), (0, 1)))[0]
+        self.assertEqual(cat["providers"], ["8", "1899"])
+        self.assertIn("Netflix", cat["name"])
+        self.assertEqual(default.mycat_params(cat)["with_watch_providers"], "8|1899")
+        self.assertEqual(default.mycat_params(cat)["watch_region"], "CZ")
+        values = default._mycat_form_values(cat, "movie")
+        self.assertEqual(values["providers"], "8|1899")
+        self.assertIn("providers", default.MYCAT_FORM_INPUTS)
+        kind, fields = default._mycat_fields_from_form(dict(values, providers="1899|999|8"))
+        self.assertEqual(default.mycat_record("k1", kind, fields)["providers"], ["1899", "8"])
+        schema = default.mycat_remote_schema("movie", True)[0]["fields"]
+        self.assertEqual(next(f for f in schema if f.get("id") == "providers")["options"][0], ("8", "Netflix"))
+        self.assertEqual(default.mycat_params(default.mycat_record("k2", "movie", {})).get("with_watch_providers"), None)
 
     def test_vypadek_serveru_ohlasi(self):
         cat = self._vytvor()[0]

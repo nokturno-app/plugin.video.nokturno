@@ -38,7 +38,8 @@ OLD_ADDON_ID = "plugin.video.luna"  # do 1.3.0 se doplněk jmenoval takhle
 DATA_FILES = ("history", "watched", "items", "favourites", "downloads", "trakt", "streampref", "favlog", "histlog",
               "streamfilter")
 HISTORY_MAX = 10
-WATCHED_MAX = 5000
+# dlouhá historie z Traktu (~5,6 tis. zhlédnutí) se při 5000 ořezávala o nejstarší díly; 30 tis. ≈ 2,4 MB
+WATCHED_MAX = 30000
 ITEMS_MAX = 2000
 INDEX_MAX = 3000
 INDEX_REFRESH = 86400   # s – jak často obnovit razítko u nezměněného snímku v rejstříku

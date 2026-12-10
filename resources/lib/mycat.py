@@ -42,6 +42,12 @@ ALPHA = "title.asc"          # řazení podle abecedy: kandidáti podle oblíben
 FOREIGN_FRESH = 2 * 3600     # cizí výsledky mladší než tohle = ověřuje jiné zařízení (HA)
 COUNTRIES = ("CZ", "SK", "XC", "US", "GB", "FR", "DE", "IT", "ES", "PL", "HU", "KR", "JP", "DK", "SE", "NO")
 MAX_COUNTRIES = 5
+MAX_GENRES_EXCLUDE = 20   # TMDB má ~19 žánrů; server přijme `without_genres` až do 200 znaků
+# streamovací služby (TMDB `with_watch_providers`, id ověřená pro CZ 2026-12-10), pořadí = pořadí ve formulářích
+PROVIDERS = (("8", "Netflix"), ("1899", "HBO Max"), ("337", "Disney+"), ("119", "Prime Video"),
+             ("350", "Apple TV+"), ("1773", "SkyShowtime"), ("2536", "Oneplay"), ("1928", "Prima Plus"),
+             ("381", "Canal+"))
+PROVIDER_REGION = "CZ"    # dostupnost služeb se ptá na CZ
 # ikony ze standardní sady skinu (jen názvy, obrázky patří skinu; Kodi k nim doplní popisky)
 ICONS = ("DefaultMovies.png", "DefaultTVShows.png", "DefaultVideoPlaylists.png", "DefaultFavourites.png",
          "DefaultMusicTop100.png", "DefaultGenre.png", "DefaultYear.png", "DefaultCountry.png", "DefaultSets.png",
@@ -119,7 +125,7 @@ BETA1_PRESETS = (
 )
 
 # pole záznamu a jejich výchozí hodnoty (stejná pole ukládá formulář v Kodi)
-FIELD_DEFAULTS = {"genres": [], "keywords": [], "join": "and", "lang": "", "countries": [], "countries_exclude": [], "genres_exclude": [], "year_from": None,
+FIELD_DEFAULTS = {"genres": [], "keywords": [], "join": "and", "lang": "", "countries": [], "countries_exclude": [], "genres_exclude": [], "providers": [], "year_from": None,
                   "year_to": None, "years": None, "sort": "popularity.desc", "verify": False, "q": 0, "audio": "",
                   "subs": "", "surround": False, "show": "found"}
 
@@ -135,7 +141,7 @@ def beta1_untouched(cat):
         return cat.get("kind") == kind and all(have[k] == want[k] for k in ("genres", "keywords", "join", "lang",
                                                "year_from", "year_to", "years", "sort", "verify", "q", "audio",
                                                "subs", "surround", "show")) and not have["countries"] \
-            and not have["countries_exclude"] and not have["genres_exclude"]
+            and not have["countries_exclude"] and not have["genres_exclude"] and not have["providers"]
     return False
 
 
@@ -198,7 +204,7 @@ def countries_exclude_of(cat):
 
 
 def genres_exclude_of(cat):
-    """Vyloučené žánry (platná číselná ID bez duplicit, v původním pořadí, bez žánrů vybraných v `genres`, nejvýš 10)."""
+    """Vyloučené žánry (platná číselná ID bez duplicit, v původním pořadí, bez žánrů vybraných v `genres`, nejvýš `MAX_GENRES_EXCLUDE`; TMDB má ~19 žánrů)."""
     chosen = {str(g) for g in cat.get("genres") or []}
     out = []
     for g in cat.get("genres_exclude") or []:
@@ -207,7 +213,17 @@ def genres_exclude_of(cat):
         g = int(g)
         if str(g) not in chosen and g not in out:
             out.append(g)
-    return out[:10]
+    return out[:MAX_GENRES_EXCLUDE]
+
+
+def providers_of(cat):
+    """Vybrané streamovací služby (jen id z `PROVIDERS`, bez duplicit, v pořadí výběru)."""
+    known = {pid for pid, _name in PROVIDERS}
+    out = []
+    for p in cat.get("providers") or []:
+        if isinstance(p, (str, int)) and not isinstance(p, bool) and str(p) in known and str(p) not in out:
+            out.append(str(p))
+    return out
 
 
 def migrate_lang(cat):
@@ -240,6 +256,10 @@ def auto_name(cat, labels, default="Vlastní katalog"):
     bez += [(labels.get("countries") or {}).get(c) or c for c in countries_exclude_of(cat)[:2]]
     if bez:
         parts.append(lab("without", "bez {}").format(", ".join(bez)))
+    sluzby = dict(PROVIDERS)
+    sluzby = [sluzby[p] for p in providers_of(cat)[:2]]
+    if sluzby:
+        parts.append(", ".join(sluzby))
     if cat.get("verify"):
         audio, subs = cat.get("audio") or "", cat.get("subs") or ""
         if audio in TRACKS and audio:
@@ -307,8 +327,11 @@ def params(cat, today=None):
            "without_origin_country": "|".join(countries_exclude_of(cat)),
            "without_genres": ",".join(str(g) for g in genres_exclude_of(cat)),
            "with_original_language": "|".join(langs) or cat.get("lang") or "",
+           "with_watch_providers": "|".join(providers_of(cat)),
            "sort_by": "popularity.desc" if cat.get("sort") == ALPHA else cat.get("sort") or "",
            "year_from": year_from, "year_to": year_to}
+    if out["with_watch_providers"]:
+        out["watch_region"] = PROVIDER_REGION
     out.update(released_filter("series" if cat.get("kind") == "series" else "movie", bool(cat.get("verify")),
                                cat.get("sort"), recent))
     return {k: v for k, v in out.items() if v}

@@ -84,6 +84,7 @@ ORIG_MEMO_S = 300             # original_titles() se za jeden výpis počítá j
 ORIG_MEMO_FAIL_S = 30         # po výpadku Wikidat jen tak dlouho, aby to pokrylo jeden výpis
 SIZE_TOLERANCE = 0.25  # GB – Luna a WebShare zaokrouhlují velikost jinak
 SUBS_MAX = 3
+LONG_SEASON = 40   # TMDB bere seriál jako jedinou sezónu o aspoň tolika dílech → zkusit rozdělení podle zdroje
 SEARCH_CACHE_TTL = 43200      # 12 h – seznam nalezených titulů podle dotazu (Luna, WebShare fulltext)
 STREAMS_CACHE_TTL = 259200    # 72 h – výsledek jednoho zdroje k titulu (`src1:`, viz `Engine._source_sigs`)
 # Zdroj, který neodpověděl, se 10 minut nezkouší znovu (prázdný záznam `src1:…:p`) — jinak by se
@@ -557,6 +558,44 @@ def _account_fail_code(err):
     if isinstance(err, (WebshareError, SledujtetoError, FastshareError, CztorError)):
         return "bad_login" if _server_odpovedel(err) else "unreachable"
     return "error"
+
+
+def _season_of(video):
+    try:
+        return int(video.get("season") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _regular_videos(videos):
+    """Běžné díly (sezóna > 0) seřazené podle (sezóna, díl)."""
+    def key(v):
+        try:
+            return _season_of(v), int(v.get("episode") or 0)
+        except (TypeError, ValueError):
+            return _season_of(v), 0
+    return sorted((v for v in videos or [] if _season_of(v) > 0), key=key)
+
+
+def _resplit_seasons(tmdb_videos, alt_videos, item_id):
+    """TMDB má některé seriály jako jednu dlouhou sezónu (Specialisté: 1×247 dílů), kdežto zdroje
+    streamů (Sosáč, Luna, CZtor) je dělí do více sezón — streamy hledané jako S01E150 se pak nenajdou.
+    Když `alt_videos` mají aspoň 2 běžné sezóny, vrátí díly TMDB přeskládané podle nich: číslování
+    (`season`, `episode`, `id`) z `alt_videos`, název, datum, náhled a popis z i-tého dílu TMDB (je-li).
+    Speciály (sezóna 0) z TMDB zůstanou. Jinak vrátí `tmdb_videos` beze změny."""
+    alt = _regular_videos(alt_videos)
+    if len({_season_of(v) for v in alt}) < 2:
+        return tmdb_videos
+    tmdb = _regular_videos(tmdb_videos)
+    out = [v for v in tmdb_videos if _season_of(v) <= 0]
+    for i, a in enumerate(alt):
+        season, episode = _season_of(a), int(a.get("episode") or 0)
+        video = dict(tmdb[i] if i < len(tmdb) else a)
+        if i >= len(tmdb):
+            video.setdefault("title", a.get("name") or "")
+        video.update(season=season, episode=episode, id=f"{item_id}:{season}:{episode}")
+        out.append(video)
+    return out
 
 
 class Engine:
@@ -1558,9 +1597,11 @@ class Engine:
         nebo Cinemeta (poslední záchrana, anglicky)."""
         if not is_sosac_id(item_id) and self.tmdb:
             try:
-                return self.tmdb.meta(meta_type, item_id)
+                meta = self.tmdb.meta(meta_type, item_id)
             except TmdbError:
-                pass
+                meta = None
+            if meta is not None:
+                return self._split_long_season(meta, meta_type, item_id)
         try:
             return self.api_for(item_id).meta(meta_type, item_id)
         except NokturnoError:
@@ -1574,6 +1615,23 @@ class Engine:
                         pass
                 return self.cinemeta.meta(meta_type, item_id)
             raise
+
+    def _split_long_season(self, meta, meta_type, item_id):
+        """Seriál, který TMDB drží jako jednu dlouhou sezónu, se rozdělí podle zdroje streamů
+        (viz `_resplit_seasons`). Chyba záložního zdroje = TMDB beze změny; cachovaný objekt se nemění."""
+        if meta_type != "series":
+            return meta
+        videos = meta.get("videos") or []
+        regular = [v for v in videos if _season_of(v) > 0]
+        if len({_season_of(v) for v in regular}) != 1 or len(regular) < LONG_SEASON:
+            return meta
+        try:
+            alt = self.api_for(item_id).meta(meta_type, item_id)
+        except Exception as err:  # noqa: BLE001 – záložní zdroj nesmí zhoršit metadata z TMDB
+            _LOGGER.debug("rozdělení sezón %s: %s", item_id, err)
+            return meta
+        new_videos = _resplit_seasons(videos, (alt or {}).get("videos") or [], item_id)
+        return meta if new_videos is videos else dict(meta, videos=new_videos)
 
     def meta(self, ctype, item_id, series_id=None):
         base_id, season, episode = split_episode_id(item_id)

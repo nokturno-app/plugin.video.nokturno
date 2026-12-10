@@ -3832,3 +3832,27 @@ msgstr "Ezt a címet csak lejátszani lehet – a forrása nem engedi a letölt�
 msgctxt "#31144"
 msgid "Exclude genres (none = no exclusion)"
 msgstr "Műfajok kizárása (semmi = nincs kizárás)"
+
+msgctxt "#31145"
+msgid "Collection"
+msgstr "Gyűjtemény"
+
+msgctxt "#31146"
+msgid "The movie is not part of any collection"
+msgstr "A film nem része egyetlen gyűjteménynek sem"
+
+msgctxt "#31147"
+msgid "My Trakt lists"
+msgstr "Saját Trakt-listáim"
+
+msgctxt "#31148"
+msgid "Lists you built on Trakt.tv."
+msgstr "A Trakt.tv-n összeállított listáid."
+
+msgctxt "#31149"
+msgid "You have no custom lists on Trakt"
+msgstr "Nincsenek saját listáid a Trakten"
+
+msgctxt "#31150"
+msgid "Streaming services (none = all)"
+msgstr "Streamingszolgáltatások (semmi = mind)"

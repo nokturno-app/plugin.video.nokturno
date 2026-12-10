@@ -231,7 +231,8 @@ class TmdbApi:
         dotaz skládá stejně jako server (`Dashboard/backend/catalogs.discover_query`). Chyba = `TmdbError`."""
         kind = self._kind(ctype)
         query = {"sort_by": params.get("sort_by") or "popularity.desc", "page": page}
-        for name in ("with_genres", "without_genres", "with_keywords", "with_origin_country", "with_original_language"):
+        for name in ("with_genres", "without_genres", "with_keywords", "with_origin_country", "with_original_language",
+                     "with_watch_providers", "watch_region"):
             if params.get(name):
                 query[name] = params[name]
         date_field = "primary_release_date" if kind == "movie" else "first_air_date"
@@ -289,6 +290,31 @@ class TmdbApi:
         with SparePool(max_workers=WORKERS) as pool:
             items = list(pool.map(lambda r: self._item(ctype, r, genre_map), raw))
         return [i for i in items if i and i["id"] != imdb_id]
+
+    def collection(self, imdb_id):
+        """Kolekce, do které film patří (Matrix, Pán prstenů…): všechny díly od nejstaršího,
+        včetně samotného titulu, tvar jako `catalog()`. Bez kolekce nebo s neplatným id `[]`."""
+        if not _IMDB_RE.match(str(imdb_id or "")):
+            return []
+
+        def load():
+            found = self._get(f"/find/{imdb_id}", external_source="imdb_id")
+            results = found.get("movie_results") or []
+            if not results:
+                return []
+            movie = self._get(f"/movie/{results[0]['id']}")
+            cid = (movie.get("belongs_to_collection") or {}).get("id")
+            if not cid:
+                return []
+            parts = [r for r in self._get(f"/collection/{cid}").get("parts") or [] if r.get("id")]
+            # nevydané (prázdné datum) na konec
+            return sorted(parts, key=lambda r: (not r.get("release_date"), r.get("release_date") or ""))
+
+        raw = self._cached(f"tmdb:collection:{imdb_id}", SEARCH_TTL * 14, load)
+        genre_map = self._genres("movie")
+        with SparePool(max_workers=WORKERS) as pool:
+            items = list(pool.map(lambda r: self._item("movie", r, genre_map), raw))
+        return [i for i in items if i]
 
     def brief(self, ctype, imdb_id):
         """Popis, hodnocení, žánry a obrázky česky jedním dotazem (`/find`) — pro
