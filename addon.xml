@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nokturno" name="Nokturno" version="12.11.1" provider-name="Nokturno">
+<addon id="plugin.video.nokturno" name="Nokturno" version="12.12.0" provider-name="Nokturno">
   <requires>
     <import addon="xbmc.python" version="3.0.1"/>
   </requires>
@@ -48,7 +48,8 @@
       <screenshot>resources/screenshots/03-vyber-streamu.jpg</screenshot>
       <screenshot>resources/screenshots/04-nastaveni.jpg</screenshot>
     </assets>
-    <news>12.11.1 – Seriály, které právě běží, teď rychleji ukážou nové díly a jejich názvy.
+    <news>12.12.0 – Ve vlastních katalozích můžeš vybrat služby (Netflix, HBO Max…) a vyloučit až 20 žánrů. U filmu najdeš celou kolekci, v Mém seznamu tvoje seznamy z Traktu. Synchronizace s Traktem přenese i velmi dlouhou historii. Po spárování CZtoru se stav ukáže hned. Seriály, které mají na TMDB jednu dlouhou sérii, se dělí do sérií jako u zdroje.
+12.11.1 – Seriály, které právě běží, teď rychleji ukážou nové díly a jejich názvy.
 12.11.0 – Ve vlastních katalozích můžeš vyloučit žánry. Synchronizace s Traktem přenese celou historii zhlédnutí. Po odhlášení z CZtoru se Kodi spáruje jako nové zařízení. Vlastní úložiště nespadne na souboru s neobvyklými znaky v názvu.
 12.10.2 – Po spuštění videa se znovu nepřepíná zvuková stopa, která už hraje – na CoreELEC to zasekávalo obraz i zvuk. Kodi už nepadá kvůli dotazům, které doplněk nechal běžet po zavření.
 12.10.1 – Podkategorie vánočního katalogu mají každá svou ikonu.
