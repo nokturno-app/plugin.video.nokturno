@@ -682,7 +682,12 @@ class Store:
         jednotlivých záznamů nedá zjistit — a nejdelší z nich (hlavičky souborů, detail
         titulu z TMDB) platí 30 dní. Dřívější hranice 72 h tyhle záznamy mazala po třech
         dnech a každé další otevření titulu je pak četlo znovu ze sítě. Prošlé záznamy
-        mezitím nepřekáží, strop velikosti hlídá, aby cache nerostla."""
+        mezitím nepřekáží, strop velikosti hlídá, aby cache nerostla.
+
+        `max_bytes` je místo na disku, ne součet velikostí souborů: každý soubor zabere
+        aspoň celý blok (4 KB) a většina záznamů je menší. Office 2026-12-12: 124 MB dat
+        v 26 843 souborech zabíralo 318 MB, na boxu se 4 GB došlo místo, Android smazal
+        rozbalené soubory Kodi a Kodi startovalo do černé obrazovky."""
         cdir = os.path.join(self.cache_dir, "cache")
         hranice = time.time() - max_age
         smazano = 0
@@ -699,7 +704,9 @@ class Store:
                     os.remove(entry.path)
                     smazano += 1
                 else:
-                    zbyva.append((st.st_mtime, st.st_size, entry.path))
+                    # st_blocks (po 512 B) = skutečné místo; Windows ho nemá → zaokrouhlit na blok 4 KB
+                    disk = getattr(st, "st_blocks", 0) * 512 or -(-st.st_size // 4096) * 4096
+                    zbyva.append((st.st_mtime, disk, entry.path))
             except OSError:
                 pass
         celkem = sum(size for _mtime, size, _path in zbyva)
