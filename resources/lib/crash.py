@@ -33,6 +33,7 @@ import urllib.request
 
 from servers import urlopen as open_url
 from stats import COLLECT_URL
+from store import replace_file
 
 CRASH_URL = COLLECT_URL.rsplit("/", 1)[0] + "/crash"
 
@@ -191,7 +192,7 @@ class CrashReporter:
         try:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
-            os.replace(tmp, path)
+            replace_file(tmp, path)
             return True
         except OSError:
             try:

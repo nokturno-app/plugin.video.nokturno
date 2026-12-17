@@ -40,6 +40,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
 from abort import BackgroundPool, check as check_stop, gather
@@ -70,6 +71,7 @@ SKIP_DIRS = {"@eadir", "#recycle", "#snapshot", "lost+found", "$recycle.bin", ".
 
 PROPFIND_BODY = (b'<?xml version="1.0" encoding="utf-8"?>'
                  b'<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/>'
+                 b'<d:getlastmodified/>'
                  b'</d:prop></d:propfind>')
 
 
@@ -187,6 +189,14 @@ class _Links(HTMLParser):
                 self.hrefs.append(href)
 
 
+def _http_time(text):
+    """`Wed, 17 Dec 2026 10:00:00 GMT` → sekundy od epochy; chybějící nebo nečitelné = 0."""
+    try:
+        return max(0, int(parsedate_to_datetime(text).timestamp()))
+    except (TypeError, ValueError, IndexError, OverflowError, OSError):
+        return 0
+
+
 class StorageApi:
     def __init__(self, url, username="", password="", name="", slot=1, cache=None, index_ttl=INDEX_TTL,
                  opener=None, should_stop=None, crawl_deadline=None, max_dirs=MAX_DIRS, timeout=TIMEOUT):
@@ -264,7 +274,8 @@ class StorageApi:
         return path[len(self._base_path):]
 
     def _list_dir(self, rel):
-        """[(cesta, je_složka, velikost)] přímo ve složce `rel` (bez ní samé)."""
+        """[(cesta, je_složka, velikost, čas změny)] přímo ve složce `rel` (bez ní samé). Čas změny v sekundách
+        od epochy, 0 = server ho neposlal."""
         dir_url = self.base + urllib.parse.quote(rel)
         try:
             with self._open(dir_url, "PROPFIND", {"Depth": "1", "Content-Type": "application/xml"},
@@ -289,7 +300,8 @@ class StorageApi:
             if path == rel.rstrip("/"):
                 continue
             size = response.findtext(".//{DAV:}getcontentlength") or "0"
-            out.append((path, is_dir, int(size) if size.isdigit() else 0))
+            out.append((path, is_dir, int(size) if size.isdigit() else 0,
+                        _http_time(response.findtext(".//{DAV:}getlastmodified"))))
         return out
 
     def _list_html(self, rel, dir_url):
@@ -311,7 +323,7 @@ class StorageApi:
             if not name or "/" in name or name in seen:
                 continue   # rodičovská složka, řazení sloupců, hlubší odkazy
             seen.add(name)
-            out.append((prefix + name, is_dir, 0))
+            out.append((prefix + name, is_dir, 0, 0))
         return out
 
     def _list_dir_safe(self, rel):
@@ -347,14 +359,15 @@ class StorageApi:
             for entries in results:
                 if entries is None:
                     continue
-                for path, is_dir, size in entries:
+                for path, is_dir, size, mtime in entries:
                     name = path.rsplit("/", 1)[-1]
                     if name.startswith(".") or _fold(name) in SKIP_DIRS:
                         continue
                     if is_dir:
                         next_level.append(path)
                     elif name.lower().endswith(VIDEO_EXT):
-                        files.append({"path": path, "name": name, "size": size, "size_h": human_size(size)})
+                        files.append({"path": path, "name": name, "size": size, "size_h": human_size(size),
+                                      "mtime": mtime})
             # o vrstvu nezpracovaná zbylá dávka (přes MAX_DIRS) se počítá jako oříznutí
             level = level[len(batch):] + next_level
         files.sort(key=lambda f: f["path"].lower())
@@ -395,11 +408,19 @@ class StorageApi:
         if self.cache is None:
             return self._crawl()
         rev = re.sub(r"[^0-9A-Za-z._-]", "", self.revision())[:40]
-        return self.cache.cached_if(f"dav:index2:{self.key}:{rev}", self.index_ttl, self._crawl,
+        return self.cache.cached_if(f"dav:index3:{self.key}:{rev}", self.index_ttl, self._crawl,
                                     ok=lambda d: bool(d and d.get("ok")))
 
     def files(self):
         return (self.index() or {}).get("files") or []
+
+    def recent(self, limit=None):
+        """Soubory od naposledy změněných. Bez času změny (server ho neposlal, nebo je z budoucnosti) v seznamu
+        nejsou, pořadí by u nich nic neznamenalo.
+        ponytail: čas změny souboru, ne přidání do úložiště – kopie se zachovaným datem se zařadí podle něj."""
+        now = time.time() + 86400   # den rezervy na rozdíl hodin a časové pásmo
+        found = [f for f in self.files() if 0 < (f.get("mtime") or 0) <= now]
+        return sorted(found, key=lambda f: f["mtime"], reverse=True)[:limit]
 
     def search(self, query, limit=40, offset=0):
         """(soubory, celkem) — všechna slova dotazu kdekoli v cestě k souboru."""
@@ -470,7 +491,8 @@ class SmbStorage(StorageApi):
         except Exception as e:  # noqa: BLE001 – síť, SMB, chybějící knihovna
             raise StorageError(str(e)[:120] or type(e).__name__) from e
         prefix = str(rel).strip("/") + "/" if str(rel).strip("/") else ""
-        return [(prefix + n, d, s) for n, d, s in entries]
+        # starší backend (doplněk staví vlastní) čas změny posílat nemusí
+        return [(prefix + e[0], e[1], e[2], e[3] if len(e) > 3 else 0) for e in entries]
 
     def _read_revision(self):
         try:

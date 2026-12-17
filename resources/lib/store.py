@@ -23,6 +23,22 @@ import os
 import threading
 import time
 
+REPLACE_TRIES = 5
+REPLACE_WAIT_S = 0.05   # × pořadí pokusu, dohromady nejvýš půl sekundy
+
+
+def replace_file(tmp, path):
+    """`os.replace`, které ve Windows počká na soubor otevřený jiným procesem. Doplněk, služba i antivir
+    čtou tytéž soubory a Windows pak přejmenování odmítne (`PermissionError`, WinError 5 a 32), i když
+    za pár milisekund projde. Jinde se neopakuje, tam je odmítnutí trvalé (práva složky)."""
+    for attempt in range(1, REPLACE_TRIES + 1):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if os.name != "nt" or attempt == REPLACE_TRIES:
+                raise
+            time.sleep(REPLACE_WAIT_S * attempt)
+
 try:                      # POSIX (Linux, CoreELEC, Android, macOS)
     import fcntl
 except ImportError:       # pragma: no cover – Windows
@@ -250,7 +266,7 @@ class Store:
                     os.chmod(tmp, 0o600)
                 except OSError:
                     pass
-                os.replace(tmp, path)
+                replace_file(tmp, path)
                 self._sigs[name] = self._sig(path)
             except OSError as err:  # zápis není kritický, ať kvůli němu nepadne výpis — ale ať je vidět
                 _LOGGER.warning("zápis %s selhal: %s", path, err)
@@ -596,7 +612,7 @@ class Store:
                 try:
                     with open(tmp, "w", encoding="utf-8") as f:
                         json.dump(data, f, ensure_ascii=False)
-                    os.replace(tmp, path)
+                    replace_file(tmp, path)
                 except (OSError, TypeError, ValueError):
                     # zápis do cache je bonus: plný disk i data, která nejdou serializovat (`set`), nesmí
                     # shodit hledání, na které se čeká (Office 2026-10-01: TypeError z částečného seznamu)

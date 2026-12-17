@@ -3858,3 +3858,15 @@ msgstr "Na Traktu nemáš žádné vlastní seznamy"
 msgctxt "#31150"
 msgid "Streaming services (none = all)"
 msgstr "Služby (nic = všechny)"
+
+msgctxt "#31151"
+msgid "New episodes since year (empty = no limit)"
+msgstr "Nové díly od roku (prázdné = bez omezení)"
+
+msgctxt "#31152"
+msgid "new episodes since {}"
+msgstr "nové díly od {}"
+
+msgctxt "#31153"
+msgid "Recently added"
+msgstr "Poslední přidané"

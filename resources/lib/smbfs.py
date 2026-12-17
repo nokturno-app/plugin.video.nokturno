@@ -3,7 +3,7 @@
 Jádro samo SMB neumí, dostane backend se třemi metodami nad cestou uvnitř sdílené
 složky (lomítka `/`, bez úvodního, kořen = ""):
 
-    listdir(cesta)              → [(jméno, je_složka, velikost)]
+    listdir(cesta)              → [(jméno, je_složka, velikost, čas změny)]
     read(cesta, odkud, kolik)   → bajty
     size(cesta)                 → velikost souboru
 
@@ -102,7 +102,7 @@ class PysmbBackend:
 
     def listdir(self, path):
         files = self._call(lambda c: c.listPath(self.share, "/" + path, timeout=self.timeout))
-        return [(f.filename, bool(f.isDirectory), int(f.file_size or 0))
+        return [(f.filename, bool(f.isDirectory), int(f.file_size or 0), int(f.last_write_time or 0))
                 for f in files if f.filename not in (".", "..")]
 
     def read(self, path, offset, length):
@@ -138,7 +138,8 @@ class LocalBackend:
                     continue
                 try:
                     je_slozka = e.is_dir()
-                    out.append((e.name, je_slozka, 0 if je_slozka else e.stat().st_size))
+                    stat = e.stat()
+                    out.append((e.name, je_slozka, 0 if je_slozka else stat.st_size, int(stat.st_mtime)))
                 except OSError:   # rozbitý symlink
                     continue
         return out

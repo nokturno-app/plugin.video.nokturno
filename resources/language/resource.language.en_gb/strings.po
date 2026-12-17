@@ -3858,3 +3858,15 @@ msgstr ""
 msgctxt "#31150"
 msgid "Streaming services (none = all)"
 msgstr ""
+
+msgctxt "#31151"
+msgid "New episodes since year (empty = no limit)"
+msgstr ""
+
+msgctxt "#31152"
+msgid "new episodes since {}"
+msgstr ""
+
+msgctxt "#31153"
+msgid "Recently added"
+msgstr ""

@@ -2256,6 +2256,9 @@ class FakeStorage:
     def files(self):
         return self._files
 
+    def recent(self, limit=None):
+        return sorted((f for f in self._files if f.get("mtime")), key=lambda f: -f["mtime"])[:limit]
+
 
 class TestMojeUloziste(unittest.TestCase):
     """`list_dav_browse()` — napřed vždy jméno úložiště, pak teprve data
@@ -2284,6 +2287,21 @@ class TestMojeUloziste(unittest.TestCase):
         default.list_dav_browse({"dav": [storage]}, slot=1)
         self.assertEqual(len(xbmcplugin.items), 1)   # jen jeden soubor, žádná podsložka navíc
         self.assertEqual(params_of(xbmcplugin.urls()[0])["action"], "play_dav")
+
+    def test_posledni_pridane(self):
+        storage = FakeStorage(1, "NAS", [{"path": "Filmy/Stary.mkv", "name": "Stary.mkv", "mtime": 10},
+                                         {"path": "Serialy/Novy.mkv", "name": "Novy.mkv", "mtime": 20},
+                                         {"path": "Filmy/Bez.mkv", "name": "Bez.mkv"}])
+        default.list_dav_browse({"dav": [storage]}, slot=1)
+        self.assertEqual([params_of(u)["action"] for u in xbmcplugin.urls()], ["dav_recent", "dav_browse", "dav_browse"])
+        xbmcplugin.items.clear()
+        default.list_dav_browse({"dav": [storage]}, slot=1, path="Filmy")
+        self.assertNotIn("dav_recent", [params_of(u)["action"] for u in xbmcplugin.urls()], "jen v kořeni")
+        xbmcplugin.items.clear()
+        default.list_dav_recent({"dav": [storage]}, 1)
+        self.assertEqual([li.getLabel().split()[0] for _h, _u, li, _f in xbmcplugin.items], ["Novy.mkv", "Stary.mkv"])
+        with self.assertRaises(default.StorageError):
+            default.list_dav_recent({"dav": [storage]}, 2)
 
     def test_bez_uloziste_chyba(self):
         with self.assertRaises(default.StorageError):
@@ -2513,6 +2531,11 @@ class TestTitulkyAZvuk(unittest.TestCase):
         self.assertFalse(default.subs_wanted({"langs": ["CZ"]}))
         self.assertFalse(default.subs_wanted({"langs": ["EN"], "subs": ["SK"]}))
         self.assertTrue(default.subs_wanted({"langs": ["EN"]}))
+        # titulky jako zvláštní soubor od zdroje (Sosáč) v obrazu nejsou, bez stažení by chyběly
+        self.assertTrue(default.subs_wanted({"langs": ["EN"], "subs": ["CZ"], "subtitles": ["streamuj:https://s/1.srt"]}))
+        self.assertFalse(default.subs_wanted({"langs": ["CZ"], "subs": ["CZ"], "subtitles": ["streamuj:https://s/1.srt"]}))
+        # dohledané jinde o vložených titulcích nic neříkají
+        self.assertFalse(default.subs_wanted({"langs": ["EN"], "subs": ["CZ"], "subtitles": ["ws:abc", "os:1"]}))
 
     def test_titulky_se_stahnou_s_jazykem_a_ceske_jdou_prvni(self):
         bodies = {"https://ws/en.srt": EN_SRT.encode("utf-8"), "https://ws/cz.srt": CZ_SRT.encode("cp1250")}
@@ -7635,6 +7658,12 @@ class TestVlastniKatalogy(unittest.TestCase):
         self.assertEqual(dash.calls[0]["without_origin_country"], "JP|KR")
 
     def test_vylouceni_zemi_s_vybranymi_zememi_se_zahodi(self):
+        rec = default.mycat_record("k1", "series", {"air_from": 2026})
+        self.assertEqual((rec["air_from"], default.mycat_params(rec)["air_year_from"]), (2026, "2026"))
+        self.assertIn("2026", rec["name"])
+        kind, pole = default._mycat_fields_from_form(dict(default._mycat_form_values(rec, "series")))
+        self.assertEqual(default.mycat_record("k1", kind, pole)["air_from"], 2026, "formulář z mobilu pole zachová")
+        self.assertIsNone(default.mycat_record("k1", "movie", {"air_from": 2026})["air_from"], "u filmů nemá smysl")
         rec = default.mycat_record("k1", "movie", {"countries": ["US"], "countries_exclude": ["JP"]})
         self.assertEqual((rec["countries"], rec["countries_exclude"]), (["US"], []))
         rec = default.mycat_record("k1", "movie", {"countries_exclude": ["JP", "xx", "JP"]})
@@ -8305,10 +8334,11 @@ class TestSmbUloziste(unittest.TestCase):
 
     def test_vypis_slozky(self):
         backend = self.kodi_smb.KodiSmbBackend("nas", 445, "Video", "", "")
-        stat = mock.Mock(return_value=mock.Mock(st_size=lambda: 1234))
+        stat = mock.Mock(return_value=mock.Mock(st_size=lambda: 1234, st_mtime=lambda: 99))
         with mock.patch.object(self.kodi_smb.xbmcvfs, "listdir", return_value=(["Filmy"], ["A.mkv", "pozn.txt"])), \
              mock.patch.object(self.kodi_smb.xbmcvfs, "Stat", stat, create=True):
-            self.assertEqual(backend.listdir("Kino"), [("Filmy", True, 0), ("A.mkv", False, 1234), ("pozn.txt", False, 0)])
+            self.assertEqual(backend.listdir("Kino"), [("Filmy", True, 0, 0), ("A.mkv", False, 1234, 99),
+                                                       ("pozn.txt", False, 0, 0)])
         stat.assert_called_once_with("smb://nas/Video/Kino/A.mkv")
         with mock.patch.object(self.kodi_smb.xbmcvfs, "listdir", return_value=([], [])), \
              mock.patch.object(self.kodi_smb.xbmcvfs, "exists", return_value=False):

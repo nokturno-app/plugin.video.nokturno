@@ -2641,12 +2641,18 @@ SUBS_BUDGET_S = 4.0
 def subs_wanted(chosen):
     """Stahovat k tomuhle streamu titulky? Ne, když je uživatel vypnul, nebo když
     stream má zvuk či vložené titulky v jazyce, který by titulky jinak doplnily
-    (`SUBTITLE_FALLBACK` podle předvolby zvuku, bez ní CZ a SK)."""
+    (`SUBTITLE_FALLBACK` podle předvolby zvuku, bez ní CZ a SK).
+
+    Zdroj, který dodává titulky jako zvláštní soubor (Sosáč, Luna, Sledujteto…), je má v `subs`
+    taky, ale v obrazu nejsou: bez stažení by se nezobrazily. `ws:` a `os:` jsou titulky
+    dohledané jinde, ty o vložených titulcích nic neříkají."""
     if not on("subs_download"):
         return False
     pref = PREF_LANGS[int(setting("pref_lang", "0"))]
     chci = set(SUBTITLE_FALLBACK.get(pref) or ("CZ", "SK"))
-    mam = set(chosen.get("langs") or []) | set(chosen.get("subs") or [])
+    mam = set(chosen.get("langs") or [])
+    if all(str(ref).startswith(("ws:", "os:")) for ref in chosen.get("subtitles") or []):
+        mam |= set(chosen.get("subs") or [])
     return not (mam & chci)
 
 
@@ -5608,7 +5614,8 @@ def mycat_labels(kind):
             "countries": {code: L(sid, fb) for code, sid, fb in MYCAT_COUNTRIES},
             "dub": L(30291, "{} dabing"), "subs": L(30292, "titulky {}"), "surround": L(30293, "5.1"),
             "years": L(30294, "posledních {} let"), "year_from": L(30295, "od {}"), "year_to": L(30296, "do {}"),
-            "year_range": L(30297, "{}–{}"), "without": L(31119, "bez {}")}
+            "year_range": L(30297, "{}–{}"), "without": L(31119, "bez {}"),
+            "air_from": L(31152, "nové díly od {}")}
 
 
 def mycat_auto_name(cat):
@@ -5629,6 +5636,7 @@ def mycat_record(cid, kind, fields, name=None, name_auto=True):
            "countries_exclude": mycat.countries_exclude_of(dict(fields, countries=mycat.countries_of(fields))),
            "providers": mycat.providers_of(fields),
            "year_from": fields.get("year_from"), "year_to": fields.get("year_to"), "years": fields.get("years"),
+           "air_from": mycat.air_from_of(dict(fields, kind=kind)),
            "sort": fields.get("sort") if fields.get("sort") in [s for s, _, _ in MYCAT_SORTS] else "popularity.desc",
            "verify": bool(fields.get("verify")),
            "icon": fields.get("icon") if fields.get("icon") in mycat.ICONS else mycat.DEFAULT_ICONS[kind]}
@@ -5741,13 +5749,15 @@ def mycat_form(ctype, cat=None):
         if not (value and value.isdigit() and 1 <= int(value) <= 50):
             return None
         years = int(value)
+    air_from = _mycat_year(L(31151, "Nové díly od roku (prázdné = bez omezení)"), cat.get("air_from")) \
+        if kind == "series" else None
     sorts = [code for code, _, _ in MYCAT_SORTS]
     sort = _mycat_pick(L(30953, "Řadit podle"), [L(sid, fb) for _, sid, fb in MYCAT_SORTS], cat.get("sort"), sorts)
     if sort is None:
         return None
     fields = {"genres": picked, "keywords": keywords, "join": join, "countries": countries,
               "countries_exclude": exclude, "genres_exclude": genres_exclude, "providers": providers, "years": years,
-              "year_from": year_from, "year_to": year_to, "sort": sort, "verify": verify}
+              "year_from": year_from, "year_to": year_to, "air_from": air_from, "sort": sort, "verify": verify}
     if verify:
         tracks = [v for v, _, _ in MYCAT_TRACK_LABELS]
         track_labels = [L(sid, fb) for _, sid, fb in MYCAT_TRACK_LABELS]
@@ -5848,7 +5858,7 @@ def mycat_batch(cat_id):
 
 MYCAT_FORM_INPUTS = ("kind", "verify", "genres_movie", "genres_series", "genres_exclude_movie", "genres_exclude_series",
                      "keywords", "join", "countries",
-                     "countries_exclude", "providers", "years_mode", "year_from", "year_to", "years", "audio", "subs", "q", "surround")
+                     "countries_exclude", "providers", "years_mode", "year_from", "year_to", "years", "air_from", "audio", "subs", "q", "surround")
 
 
 def _mycat_form_values(cat, kind):
@@ -5867,6 +5877,7 @@ def _mycat_form_values(cat, kind):
             "countries_exclude": "|".join(cat.get("countries_exclude") or []),
             "providers": "|".join(mycat.providers_of(cat)), "years_mode": years_mode,
             "year_from": num(cat.get("year_from")), "year_to": num(cat.get("year_to")), "years": num(cat.get("years")),
+            "air_from": num(cat.get("air_from")),
             "sort": cat.get("sort") or "popularity.desc", "audio": cat.get("audio") or "", "subs": cat.get("subs") or "",
             "q": str(mycat.norm_quality(cat.get("q"))), "surround": "true" if cat.get("surround") else "false",
             "show": cat.get("show") or "found", "icon": mycat.icon_for(dict(cat, kind=kind))}
@@ -5894,6 +5905,7 @@ def _mycat_fields_from_form(values):
                   "years": year("years", 1, 50) if mode == "last" else None,
                   "year_from": year("year_from") if mode == "range" else None,
                   "year_to": year("year_to") if mode == "range" else None,
+                  "air_from": year("air_from") if kind == "series" else None,
                   "sort": values.get("sort"), "audio": values.get("audio") or "", "subs": values.get("subs") or "",
                   "q": float(q) if q in ("3", "3.5", "4") else 0, "surround": values.get("surround") == "true",
                   "show": values.get("show"), "icon": values.get("icon")}
@@ -5952,7 +5964,13 @@ def mycat_remote_schema(kind, new, name_auto=True):
          "enable": ("years_mode", "range")},
         {"id": "year_to", "type": "text", "label": L(30952, "Do roku (prázdné = bez omezení)"),
          "enable": ("years_mode", "range")},
-        {"id": "years", "type": "text", "label": L(30771, "Kolik posledních let"), "enable": ("years_mode", "last")},
+        {"id": "years", "type": "text", "label": L(30771, "Kolik posledních let"), "enable": ("years_mode", "last")}]
+    if new or kind == "series":
+        field = {"id": "air_from", "type": "text", "label": L(31151, "Nové díly od roku (prázdné = bez omezení)")}
+        if new:
+            field["enable"] = ("kind", "series")
+        fields.append(field)
+    fields += [
         {"id": "sort", "type": "choice", "label": L(30953, "Řadit podle"),
          "options": [(v, L(sid, fb)) for v, sid, fb in MYCAT_SORTS]},
         {"id": "audio", "type": "choice", "label": L(30287, "Jazyk zvuku"), "options": tracks, "enable": stream},
@@ -6769,6 +6787,9 @@ def list_dav_browse(apis, slot=0, path=""):
         return
     api = next((s for s in storages if s.slot == slot), storages[0])
     prefix = f"{path.strip('/')}/" if path.strip("/") else ""
+    if not prefix and api.recent(1):   # server, který čas změny neposílá, položku nemá
+        folder_item(L(31153, "Poslední přidané"), build_url(action="dav_recent", slot=api.slot),
+                    icon="DefaultRecentlyAddedMovies.png")
     folders, files = {}, []
     for f in api.files():
         if not f["path"].startswith(prefix):
@@ -6791,6 +6812,24 @@ def list_dav_browse(apis, slot=0, path=""):
     for f in files:
         add_dav_file(api, f, meta=metas.get(f["path"]))
     if not folders and not files:
+        notify(L(30102))
+    xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
+
+
+DAV_RECENT = 60   # kolik posledních souborů se vypíše; tolika se i dohledávají popisy
+
+
+def list_dav_recent(apis, slot):
+    """Naposledy přidané soubory jednoho úložiště, od nejnovějšího (podle času změny souboru)."""
+    api = next((s for s in apis.get("dav") or [] if s.slot == slot), None)
+    if api is None:
+        raise StorageError(L(30104))
+    files = api.recent(DAV_RECENT)
+    set_content("movies")
+    metas = dav_titles(apis, files)
+    for f in files:
+        add_dav_file(api, f, meta=metas.get(f["path"]))
+    if not files:
         notify(L(30102))
     xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
 
@@ -8897,6 +8936,8 @@ def router(query):
             play_hs(apis, p["id"], p["hash"], p.get("name", ""))
         elif action == "dav_browse":
             list_dav_browse(apis, int(p.get("slot") or 0), p.get("path", ""))
+        elif action == "dav_recent":
+            list_dav_recent(apis, int(p.get("slot") or 0))
         elif action == "play_dav":
             play_dav(apis, int(p.get("slot") or 0), p.get("path", ""), p.get("name", ""))
         elif action == "download":
@@ -8946,7 +8987,7 @@ MARKS_SKIP = frozenset((
     "play", "play_ws", "play_hs", "play_dav", "play_ref", "title", "title_download", "prefetch", "hq_refresh",
     "verify_refresh", "mycat_batch", "hq_setup", "hq_info", "hq_batch",
     "download", "download_ws", "download_hs", "toggle_fav", "streams", "streams_filter", "subs_download",
-    "dav_browse", "tv_pick", "page",
+    "dav_browse", "dav_recent", "tv_pick", "page",
     # akce bez výpisu titulů (tlačítka v nastavení, hledání, stahování, Trakt, CZtor…)
     "history_remove", "history_clear", "remove_progress", "search", "search_new", "downloads",
     "download_remove", "download_retry", "trakt_auth", "trakt_logout", "cztor_pair",

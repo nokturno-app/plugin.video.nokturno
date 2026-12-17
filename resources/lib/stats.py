@@ -44,6 +44,7 @@ import urllib.request
 import uuid
 
 from servers import BASE, urlopen as open_url
+from store import replace_file
 
 # Sběrný bod je natvrdo v kódu, ne v nastavení — je to detail implementace,
 # ne něco, co by měl kdokoli přepínat. Změna adresy = nová verze.
@@ -88,7 +89,7 @@ class Stats:
             try:
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(self.data, f, ensure_ascii=False)
-                os.replace(tmp, self.path)
+                replace_file(tmp, self.path)
             except OSError:
                 try:
                     os.remove(tmp)

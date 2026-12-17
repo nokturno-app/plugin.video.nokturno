@@ -126,7 +126,7 @@ BETA1_PRESETS = (
 
 # pole záznamu a jejich výchozí hodnoty (stejná pole ukládá formulář v Kodi)
 FIELD_DEFAULTS = {"genres": [], "keywords": [], "join": "and", "lang": "", "countries": [], "countries_exclude": [], "genres_exclude": [], "providers": [], "year_from": None,
-                  "year_to": None, "years": None, "sort": "popularity.desc", "verify": False, "q": 0, "audio": "",
+                  "year_to": None, "years": None, "air_from": None, "sort": "popularity.desc", "verify": False, "q": 0, "audio": "",
                   "subs": "", "surround": False, "show": "found"}
 
 
@@ -139,7 +139,7 @@ def beta1_untouched(cat):
         want = dict(FIELD_DEFAULTS, **fields)
         have = dict(FIELD_DEFAULTS, **{k: v for k, v in cat.items() if k in FIELD_DEFAULTS})
         return cat.get("kind") == kind and all(have[k] == want[k] for k in ("genres", "keywords", "join", "lang",
-                                               "year_from", "year_to", "years", "sort", "verify", "q", "audio",
+                                               "year_from", "year_to", "years", "air_from", "sort", "verify", "q", "audio",
                                                "subs", "surround", "show")) and not have["countries"] \
             and not have["countries_exclude"] and not have["genres_exclude"] and not have["providers"]
     return False
@@ -234,11 +234,21 @@ def migrate_lang(cat):
     return list(LANG_COUNTRIES.get(str(cat.get("lang") or "").lower(), []))
 
 
+def air_from_of(cat):
+    """Rok, od kterého musel seriál odvysílat aspoň jeden díl (bez ohledu na rok vzniku); None = bez omezení.
+    U filmů nemá smysl."""
+    try:
+        year = int(cat.get("air_from") or 0)
+    except (TypeError, ValueError):
+        return None
+    return year if cat.get("kind") == "series" and 1900 <= year <= 2099 else None
+
+
 def auto_name(cat, labels, default="Vlastní katalog"):
     """Název z parametrů katalogu. Jádro nemá překlady, popisky dodává volající v `labels`:
     `genres` {id: název}, `keywords` {klíč: název}, `countries` {kód: název}, `without` „bez {}“, `qualities` {3: "Full HD", …},
     `dub` „{} dabing“, `subs` „titulky {}“, `surround` „5.1“, `years` „posledních {} let“,
-    `year_from`/`year_to`/`year_range` „od {}“/„do {}“/„{}–{}“. Požadavky ověřování se berou jen s `verify`."""
+    `year_from`/`year_to`/`year_range` „od {}“/„do {}“/„{}–{}“, `air_from` „nové díly od {}“. Požadavky ověřování se berou jen s `verify`."""
     def lab(key, fallback):
         return labels.get(key) or fallback
 
@@ -282,6 +292,8 @@ def auto_name(cat, labels, default="Vlastní katalog"):
             parts.append(lab("year_from", "od {}").format(yf))
         elif yt:
             parts.append(lab("year_to", "do {}").format(yt))
+    if air_from_of(cat):
+        parts.append(lab("air_from", "nové díly od {}").format(air_from_of(cat)))
     return " · ".join(parts) or default
 
 
@@ -329,7 +341,7 @@ def params(cat, today=None):
            "with_original_language": "|".join(langs) or cat.get("lang") or "",
            "with_watch_providers": "|".join(providers_of(cat)),
            "sort_by": "popularity.desc" if cat.get("sort") == ALPHA else cat.get("sort") or "",
-           "year_from": year_from, "year_to": year_to}
+           "year_from": year_from, "year_to": year_to, "air_year_from": str(air_from_of(cat) or "")}
     if out["with_watch_providers"]:
         out["watch_region"] = PROVIDER_REGION
     out.update(released_filter("series" if cat.get("kind") == "series" else "movie", bool(cat.get("verify")),

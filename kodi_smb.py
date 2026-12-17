@@ -39,11 +39,11 @@ class KodiSmbBackend:
             if not path:
                 raise OSError("složka nejde otevřít – zkontroluj adresu, jméno a heslo")
             raise FileNotFoundError(path)
-        out = [(d, True, 0) for d in dirs]
+        out = [(d, True, 0, 0) for d in dirs]
         for f in files:
-            # velikost jen u videí: Stat je dotaz na server a ostatní soubory se do seznamu nedostanou
-            size = xbmcvfs.Stat(self.url(f"{path}/{f}" if path else f)).st_size() if f.lower().endswith(VIDEO_EXT) else 0
-            out.append((f, False, size))
+            # velikost a čas změny jen u videí: Stat je dotaz na server a ostatní soubory se do seznamu nedostanou
+            stat = xbmcvfs.Stat(self.url(f"{path}/{f}" if path else f)) if f.lower().endswith(VIDEO_EXT) else None
+            out.append((f, False, stat.st_size() if stat else 0, int(stat.st_mtime() or 0) if stat else 0))
         return out
 
     def read(self, path, offset, length):

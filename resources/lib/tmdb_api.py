@@ -242,6 +242,10 @@ class TmdbApi:
         # `mycat.released` stejně vyhodí, a katalog zůstane prázdný (Discord 2026-10-10)
         to = f"{params['year_to']}-12-31" if params.get("year_to") else ""
         query[f"{date_field}.lte"] = min(to or "9999", datetime.date.today().isoformat())
+        if params.get("air_year_from") and kind == "tv":
+            # seriály s dílem odvysílaným od tohoto roku, i když začaly dřív; ohlášené díly se nepočítají
+            query["air_date.gte"] = f"{params['air_year_from']}-01-01"
+            query["air_date.lte"] = datetime.date.today().isoformat()
         if params.get("with_release_type") and kind == "movie":
             # jen filmy, které tímhle typem už vyšly (4|5 = digitálně nebo na nosiči), jako server
             query["with_release_type"] = params["with_release_type"]

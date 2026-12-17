@@ -3856,3 +3856,15 @@ msgstr "Nincsenek saját listáid a Trakten"
 msgctxt "#31150"
 msgid "Streaming services (none = all)"
 msgstr "Streamingszolgáltatások (semmi = mind)"
+
+msgctxt "#31151"
+msgid "New episodes since year (empty = no limit)"
+msgstr "Új epizódok ettől az évtől (üres = nincs korlát)"
+
+msgctxt "#31152"
+msgid "new episodes since {}"
+msgstr "új epizódok {} óta"
+
+msgctxt "#31153"
+msgid "Recently added"
+msgstr "Legutóbb hozzáadott"
