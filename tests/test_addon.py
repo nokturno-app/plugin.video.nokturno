@@ -1752,7 +1752,7 @@ class TestOpravyZAuditu(unittest.TestCase):
         default.STORE.save("wizard_done", False)
 
     def test_pruvodce_se_na_ciste_instalaci_nabidne_v_menu(self):
-        """Přepínače sosac/luna/hs mají výchozí true — podle nich průvodce nikdy nebyl potřeba."""
+        """Na čisté instalaci není zapnutý žádný zdroj ani vyplněný účet."""
         self.assertFalse(default.accounts_set())
         default.setup_wizard()   # bez účtů nic neuloží (dialog v testu odpoví „Přeskočit“ → uloží až na konci)
         default.STORE.save("wizard_done", False)
@@ -3652,6 +3652,178 @@ class TestPredvolbyKatalogu(unittest.TestCase):
                       "def _hq_from_profile", "def concert_form"):
             self.assertNotIn(jmeno, zdroj)
         self.assertNotIn('id="hq_enabled"', (ROOT / "resources" / "settings.xml").read_text(encoding="utf-8"))
+
+class TestNevydanyDil(unittest.TestCase):
+    def setUp(self):
+        reset_kodi()
+
+    def hledani(self, released):
+        video = dict({"season": 1, "episode": 2, "title": "Díl"}, **({"released": released} if released else {}))
+        with mock.patch.object(default, "load_meta", return_value=({"name": "Seriál", "year": 2020}, video)), \
+             mock.patch.object(default, "collect_streams", return_value=[]) as collect, \
+             mock.patch.object(default, "offer_watch"), mock.patch.object(default, "mark_viewed"):
+            default.pick_title({"ws": object()}, "series", "tt5:1:2", "tt5")
+        return [c.args[6] for c in collect.call_args_list]   # hodnoty `strict`
+
+    def test_nevydany_dil_volne_nehleda(self):
+        self.assertEqual(self.hledani("2999-01-01T00:00:00.000Z"), [True])
+
+    def test_vydany_nebo_bez_data_hleda_jako_dosud(self):
+        self.assertEqual(self.hledani("2020-01-01"), [True, False])
+        self.assertEqual(self.hledani(None), [True, False])
+
+
+class TestStitekVzdalenehoZvuku(unittest.TestCase):
+    def test_stitek(self):
+        reset_kodi()
+        base = {"label": "Film.1080p.mp4", "detail": "2 GB", "url": "ws:1"}
+        head = default.stream_label_parts(dict(base, _media={"far_audio": True}))["head"]
+        self.assertIn("může se sekat", " ".join(head))
+        self.assertEqual(default.stream_label_parts(dict(base))["head"], [])
+
+
+class TestPruvodceBezUctu(unittest.TestCase):
+    def setUp(self):
+        reset_kodi()
+
+    def test_cista_instalace(self):
+        self.assertFalse(default.accounts_set())
+
+    def test_hellspy(self):
+        xbmcaddon.settings["hs_enabled"] = "true"
+        self.assertTrue(default.accounts_set())
+
+    def test_prehrajto(self):
+        xbmcaddon.settings["pt_enabled"] = "true"
+        self.assertTrue(default.accounts_set())
+
+    def test_cztor(self):
+        with mock.patch.object(default, "get_cztor", return_value=object()):
+            self.assertTrue(default.accounts_set())
+
+
+class TestLimitOvereniWebshare(unittest.TestCase):
+    def test_webshare_ma_na_prihlaseni_delsi_limit(self):
+        """Přihlášení jsou dva dotazy po 20 s, ostatní zdroje mají limit 20 s."""
+        reset_kodi()
+        xbmcaddon.settings["hs_enabled"] = "true"
+
+        class Pool:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def submit(self, fn):
+                return mock.Mock(**{"result.side_effect": lambda timeout: str(timeout)})
+
+        with mock.patch.object(default, "SparePool", Pool), \
+             mock.patch.object(default, "get_webshare", return_value=object()), \
+             mock.patch.object(default, "remember_ws_token"), \
+             mock.patch.object(default, "refresh_accounts_after_test"):
+            default.test_sources()
+        radky = xbmcgui.oks[-1][1].split("\n")
+        for zdroj, limit in (("WebShare", "(45)"), ("HellSpy", "(20)")):
+            self.assertTrue(next(r for r in radky if r.startswith(zdroj)).endswith(limit), radky)
+
+
+class TestPokracovatZCeleHistorie(unittest.TestCase):
+    def setUp(self):
+        reset_kodi()
+        self.puvodni = {name: default.STORE.load(name, {}) for name in ("watched", "items")}
+        self.addCleanup(lambda: [default.STORE.save(n, d) for n, d in self.puvodni.items()])
+
+    def snimky(self, klice):
+        """Historie od nejnovějšího; vrátí, pro co se hledá další díl."""
+        default.STORE.save("watched", {k: {"playcount": 1, "ts": 10_000 - i} for i, k in enumerate(klice)})
+        default.STORE.save("items", {})
+        videne = []
+        with mock.patch.object(default, "next_episode", side_effect=lambda apis, snap: videne.append(snap)):
+            default.list_continue({})
+        return sorted((s["series"], s["season"], s["episode"]) for s in videne)
+
+    def test_serial_za_desitkami_dilu_jineho_a_bez_snimku(self):
+        klice = [f"tt1:1:{n}" for n in range(60, 0, -1)] + ["tt2:3:4", "tt999"]
+        self.assertEqual(self.snimky(klice), [("tt1", 1, 60), ("tt2", 3, 4)])
+
+    def test_strop_sto_serialu(self):
+        self.assertEqual(len(self.snimky([f"tt{n}:1:1" for n in range(150)])), 100)
+
+
+class TestDalsiDilPoSkonceni(unittest.TestCase):
+    META = {"name": "Seriál", "year": 2020, "videos": [
+        {"season": 1, "episode": 1, "released": "2020-01-01"},
+        {"season": 1, "episode": 2, "title": "Dvojka", "released": "2020-01-08"},
+        {"season": 1, "episode": 3, "released": "2999-01-01"}]}
+
+    def setUp(self):
+        reset_kodi()
+
+    def play(self, episode):
+        streams = [{"url": "ws:1", "label": "Serial.mkv", "detail": "2 GB", "source": "ws"}]
+        video = self.META["videos"][episode - 1]
+        with mock.patch.object(default, "load_meta", return_value=(self.META, video)), \
+             mock.patch.object(default, "collect_streams", return_value=streams), \
+             mock.patch.object(default, "resolve_url", return_value="https://cdn/x.mkv"), \
+             mock.patch.object(default, "fill_info"), mock.patch.object(default, "upnext_notify") as upnext, \
+             mock.patch.object(default.STORE, "remember_item"):
+            default.play({}, "series", f"tt88:1:{episode}", "tt88")
+        return json.loads(xbmcgui.Window(10000).getProperty(default.PLAYING_PROP))["next"], upnext.called
+
+    def test_vypnuto_beze_zmeny(self):
+        self.assertEqual(self.play(1), (None, True))
+
+    def test_zapnuto_preda_dalsi_dil_a_up_next_nevola(self):
+        xbmcaddon.settings["play_next"] = "true"
+        following, upnext = self.play(1)
+        self.assertEqual((following["title"], upnext), ("1x02 Dvojka", False))
+        self.assertEqual(params_of(following["url"]),
+                         {"action": "play", "type": "series", "id": "tt88:1:2", "series": "tt88"})
+
+    def test_nevydany_dil_se_nenabidne(self):
+        xbmcaddon.settings["play_next"] = "true"
+        self.assertEqual(self.play(2), (None, False))
+
+    def konec(self, position=1000.0, streak=0, event="onPlayBackEnded", canceled=False, answer=False,
+              playing=False):
+        xbmc.reset()
+        player = service.Player(store=default.STORE, stats=None)
+        player.item = {"id": "tt88:1:1", "next": {"url": "plugin://dalsi", "title": "1x02"}}
+        player.position, player.total, player.streak = position, 1000.0, streak
+        with mock.patch.object(service, "start_thread", side_effect=lambda target, *a, **k: target(*a)), \
+             mock.patch.object(service, "prefetch_next_later"), \
+             mock.patch.object(xbmc.Monitor, "waitForAbort", return_value=False), \
+             mock.patch.object(xbmc.Player, "isPlaying", return_value=playing), \
+             mock.patch.object(xbmcgui.DialogProgress, "iscanceled", return_value=canceled), \
+             mock.patch.object(xbmcgui.Dialog, "yesno", return_value=answer) as yesno:
+            getattr(player, event)()
+        return [c for c in xbmc.builtins if c.startswith("PlayMedia")], yesno, player
+
+    def test_radny_konec_pusti_dalsi_a_pocita_se(self):
+        played, yesno, player = self.konec()
+        self.assertEqual((played, yesno.called), (["PlayMedia(plugin://dalsi)"], False))
+        player.onAVStarted()
+        self.assertEqual(player.streak, 1)
+        player.onAVStarted()   # ruční spuštění
+        self.assertEqual(player.streak, 0)
+
+    def test_nepusti_nic(self):
+        for kwargs in ({"canceled": True}, {"playing": True}, {"position": 300.0},
+                       {"event": "onPlayBackStopped"}, {"event": "onPlayBackError"}):
+            self.assertEqual(self.konec(**kwargs)[0], [], kwargs)
+
+    def test_po_trech_dilech_dotaz(self):
+        played, yesno, _player = self.konec(streak=3)
+        self.assertEqual((played, yesno.call_args.kwargs["autoclose"]), ([], 60000))
+        played, _yesno, player = self.konec(streak=3, answer=True)
+        self.assertEqual(played, ["PlayMedia(plugin://dalsi)"])
+        player.onAVStarted()
+        self.assertEqual(player.streak, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -6292,7 +6464,7 @@ class TestOsmKategorii(unittest.TestCase):
         # přeskládání kategorií zůstávají stejná
         root = ET.parse(ROOT / "resources" / "settings.xml").getroot()
         volby = {s.get("id") for s in root.iter("setting")}
-        self.assertEqual(len(volby), 144)   # +1 resume_ask_stream (výběr streamu při pokračování), +1 subs_download (Stahovat titulky automaticky), +1 verify_mode (šetrné ověřování na pozadí), +1 fav_drop_watched (zhlédnuté pryč z Mého seznamu), +2 menu_edit_action, menu_reset_action (hlavní menu), +1 sync_concerts (10.3.0), +1 tmdb_check, +3 mylist1–3_enabled, +1 trakt_pull, −5 hq_enabled, hq_min_quality, hq_channels, hq_audio, hq_subs (Filmy ve vysoké kvalitě = předvolba katalogu), +2 lastfm_key, lastfm_check (katalogy koncertů), +1 sync_catalogs (vlastní katalogy), +6 mylist*_icon, mylist*_pos (ikona a místo v menu), +6 mylist2/3_url, _header1–2 (tři vlastní seznamy), −2 info_forum_kodi, info_forum_stremio, −1 info_facebook (9.0.0), +3 mylist_url, mylist_header1–2 (vlastní seznam), −1 info_donate (dary zrušené 2026-09-28), +2 info_discord, info_facebook, +1 hide_3d, +1 fs_provider (Sdilej.cz), +1 sync_watchlist (Hlídané), +2: terms_ok a terms_show_action (souhlas, 2026-09-22), +1 stream_filter_last, +3 dav1–3_enabled, +3 hq_min_quality, hq_surround, hq_audio (Filmy ve vysoké kvalitě), +2: hq_surround → hq_channels, + hq_enabled, hq_subs, +2 hide_dv, hide_hdr (DV/HDR filtr), +2 hide_dv_only, hide_av1, +1 play_best_stream
+        self.assertEqual(len(volby), 145)   # +1 play_next (po skončení dílu pustit další), +1 resume_ask_stream (výběr streamu při pokračování), +1 subs_download (Stahovat titulky automaticky), +1 verify_mode (šetrné ověřování na pozadí), +1 fav_drop_watched (zhlédnuté pryč z Mého seznamu), +2 menu_edit_action, menu_reset_action (hlavní menu), +1 sync_concerts (10.3.0), +1 tmdb_check, +3 mylist1–3_enabled, +1 trakt_pull, −5 hq_enabled, hq_min_quality, hq_channels, hq_audio, hq_subs (Filmy ve vysoké kvalitě = předvolba katalogu), +2 lastfm_key, lastfm_check (katalogy koncertů), +1 sync_catalogs (vlastní katalogy), +6 mylist*_icon, mylist*_pos (ikona a místo v menu), +6 mylist2/3_url, _header1–2 (tři vlastní seznamy), −2 info_forum_kodi, info_forum_stremio, −1 info_facebook (9.0.0), +3 mylist_url, mylist_header1–2 (vlastní seznam), −1 info_donate (dary zrušené 2026-09-28), +2 info_discord, info_facebook, +1 hide_3d, +1 fs_provider (Sdilej.cz), +1 sync_watchlist (Hlídané), +2: terms_ok a terms_show_action (souhlas, 2026-09-22), +1 stream_filter_last, +3 dav1–3_enabled, +3 hq_min_quality, hq_surround, hq_audio (Filmy ve vysoké kvalitě), +2: hq_surround → hq_channels, + hq_enabled, hq_subs, +2 hide_dv, hide_hdr (DV/HDR filtr), +2 hide_dv_only, hide_av1, +1 play_best_stream
         for ocekavane in ("ws_enabled", "pt_email", "sosac_enabled", "hs_enabled",
                           "st_enabled", "fs_enabled", "cz_enabled", "luna_url",
                           "os_enabled", "tmdb_api_key", "download_dir"):

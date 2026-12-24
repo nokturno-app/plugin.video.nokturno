@@ -177,8 +177,8 @@ def sledujteto(api):
 
 
 def prehrajto(api, cache=None):
-    """Pauza po 429, pak Premium. Bez účtu je zdroj v pořádku, jen s méně výsledky
-    a překódovaným souborem — proto `ok`, ne varování; `anonymous` to jen pojmenuje.
+    """Pauza po 429, pak Premium. Bez účtu i bez Premium je zdroj v pořádku, jen s méně výsledky
+    a překódovaným souborem — proto `ok`, ne varování; `anonymous` a `no_premium` to jen pojmenují.
 
     Pauzu čte i bez účtu, stejně jako HellSpy: právě opakovanými dotazy si doplněk
     blokaci u HellSpy dvakrát přivodil (6.0.2, 6.0.4).
@@ -190,7 +190,7 @@ def prehrajto(api, cache=None):
         return _zaznam(OK, "anonymous")
     user = api.me()
     if not user.get("premium"):
-        return _zaznam(WARN, "no_premium")
+        return _zaznam(OK, "no_premium")
     days = int(user.get("days") or 0)
     if days and days <= WARN_DAYS:
         return _zaznam(WARN, "expires_soon", days=days)

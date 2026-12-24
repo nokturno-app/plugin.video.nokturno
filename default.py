@@ -2497,6 +2497,8 @@ def stream_label_parts(s):
         # z ručního „Zkusit fulltext" — přísný filtr ho zahodil jako podobný,
         # ale možná jiný titul; uživatel to musí posoudit sám podle názvu souboru
         head.append(f"[COLOR {WARN_COLOR}]?[/COLOR]")
+    if (s.get("_media") or {}).get("far_audio"):
+        head.append(f"[COLOR {WARN_COLOR}]{L(31154, 'může se sekat')}[/COLOR]")
     quality_text = f"[COLOR {QUALITY_COLORS.get(s.get('quality_rank', 0), GREY)}][B]{quality or raw}[/B][/COLOR]"
     audio, langs, seen_langs = [], [], set()
     tracks = s.get("_tracks") or []
@@ -2616,7 +2618,7 @@ def stream_lines(s):
 
 
 def mark_playing(key, title="", year=None, kind="movie", stream_url=None, stream_subs=None, stream_langs=None,
-                 replay=None, pick=None):
+                 replay=None, pick=None, following=None):
     # stream_url/stream_subs: vnitřní reference zvoleného streamu (ne podepsaný odkaz zdroje,
     # ten vyprší) — služba (Player.save_resume) si je uloží k pozici, ať se dá „Pokračovat ve
     # sledování“ pustit rovnou bez nového hledání (viz add_playable/add_snapshot_item)
@@ -2624,10 +2626,11 @@ def mark_playing(key, title="", year=None, kind="movie", stream_url=None, stream
     # i u souboru, jehož stopy jazyk neuvádějí (`Player.apply_tracks`, `tracks.pick_audio`)
     # replay: adresa pluginu, kterou totéž pustí ostatní ve skupině SyncWatch (služba ji
     # pošle, když je tohle Kodi vedoucí)
+    # following: další díl, který služba po řádném konci sama pustí (`following_episode`)
     xbmcgui.Window(10000).setProperty(PLAYING_PROP, json.dumps(
         {"id": key, "title": title, "year": year, "kind": kind,
          "stream_url": stream_url, "stream_subs": stream_subs, "stream_langs": stream_langs or [],
-         "replay": replay, "pick": pick}))
+         "replay": replay, "pick": pick, "next": following}))
 
 
 SUBS_DIR = os.path.join(PROFILE, "subs")
@@ -3147,8 +3150,9 @@ def sub_status():
 
 def accounts_set():
     """Má uživatel vyplněný aspoň jeden účet nebo zdroj, který účet nepotřebuje nastavit?"""
-    return any(setting(k).strip() for k in ("token", "streamuj_username", "ws_username", "st_email", "fs_username",
-                                            "tmdb_api_key", "dav1_url", "dav2_url", "dav3_url"))
+    return (any(setting(k).strip() for k in ("token", "streamuj_username", "ws_username", "st_email", "fs_username",
+                                             "tmdb_api_key", "dav1_url", "dav2_url", "dav3_url"))
+            or on("hs_enabled", "false") or on("pt_enabled", "false") or get_cztor() is not None)
 
 
 # --- Nastavit z mobilu -----------------------------------------------------------------
@@ -4286,7 +4290,8 @@ def test_sources():
                 lines.append(f"{name}: {L(30169)}")
                 continue
             try:
-                result = futures[name].result(timeout=20)
+                # WebShare: přihlášení jsou dva dotazy po 20 s
+                result = futures[name].result(timeout=45 if name == "WebShare" else 20)
                 lines.append(f"{name}: {L(30168)}" + (f" ({result})" if isinstance(result, (int, str)) else ""))
             except Exception as e:  # noqa: BLE001 – přesně tohle chceme uživateli ukázat
                 # „<zdroj> neodpovídá" místo technického výpisu (TLS, spojení odmítnuto…)
@@ -7505,6 +7510,9 @@ def recover_snapshot(apis, key, ctype=None):
     return snap
 
 
+CONTINUE_SERIES = 100   # tolik různých seriálů nejvýš dostane „Další díl“
+
+
 def list_continue(apis):
     """Rozkoukané tituly + další díly po naposledy zhlédnutých epizodách."""
     # „videos" je obecný typ a skiny k němu nabízejí jen základní seznam;
@@ -7524,14 +7532,21 @@ def list_continue(apis):
                                           runplugin(action="remove_progress", id=key))])
     seen_series = set()
     snaps = []
-    for key, _entry in STORE.recently_watched(40):
-        snap = STORE.item(key)
-        # seriál s rozkoukaným dílem má jeden řádek – „Další díl“ se k němu nepřidává
-        if not snap or snap.get("season") is None or snap.get("series") in seen_series \
-                or snap.get("series") in serie_rozkoukane:
+    # celá historie: seriál nesmí vypadnout jen proto, že za ním jsou desítky dílů jiného
+    for key, _entry in STORE.recently_watched(limit=WATCHED_MAX):
+        base, season, episode = split_episode_id(key)
+        if season is None or base in seen_series:
             continue
-        seen_series.add(snap.get("series"))
+        # bez snímku (historie z jiného zařízení) stačí to, co je v klíči; dohledávat ho by stálo dotaz za titul
+        snap = STORE.item(key) or {"type": "series", "series": base, "season": season, "episode": episode}
+        # seriál s rozkoukaným dílem má jeden řádek – „Další díl“ se k němu nepřidává
+        series = snap.get("series")
+        if snap.get("season") is None or series in seen_series or series in serie_rozkoukane:
+            continue
+        seen_series.update((base, series))
         snaps.append(snap)
+        if len(snaps) >= CONTINUE_SERIES:
+            break
     # meta každého seriálu je dotaz na síť (Luna 10 min, TMDB 30 dní v cache) — souběžně,
     # dřív se Pokračovat s deseti seriály otevíralo deset dotazů za sebou;
     # SparePool přežije „can't start new thread“ (Android) – Pokračovat se zobrazí, jen pomaleji
@@ -8073,6 +8088,18 @@ def upnext_episode(meta, v, series_id):
     }, ep_id
 
 
+def following_episode(meta, video, series_id, alt=None):
+    """Další už vydaný díl pro službu (`play_next`): `{"url", "title"}`, jinak None."""
+    cur = (int(video.get("season") or 0), int(video.get("episode") or 0))
+    for v in aired_videos(meta.get("videos") or [], time.strftime("%Y-%m-%d")):
+        season, episode = int(v.get("season") or 0), int(v.get("episode") or 0)
+        if (season, episode) > cur:
+            next_id = v.get("id") or f"{series_id}:{season}:{episode}"
+            return {"url": build_url(action="play", type="series", id=next_id, series=series_id, alt=alt),
+                    "title": f"{season}x{episode:02d} {v.get('title') or ''}".strip()}
+    return None
+
+
 def upnext_notify(meta, video, series_id, alt=None):
     """Oznámí službě Up Next (je-li nainstalovaná) následující díl, aby ke konci
     epizody nabídla „Další díl“ a uměla ho pustit zase přes tenhle plugin.
@@ -8159,7 +8186,9 @@ def pick_title(apis, ctype, item_id, series_id=None, alt=None, fulltext=False, d
     if not fulltext:
         year = str(meta.get("year") or meta.get("releaseInfo") or "")[:4]
         mark_viewed(item_id, bare_title(meta), year if year.isdigit() else None, "series" if video else ctype)
-    if not streams and strict and has_fulltext_source:
+    # díl s datem vysílání v budoucnu volné hledání nedostane – našlo by jen cizí soubory
+    unaired = bool(video) and str(video.get("released") or "")[:10] > time.strftime("%Y-%m-%d")
+    if not streams and strict and has_fulltext_source and not unaired:
         strict = False
         streams, errors = collect(strict)
     if not streams and download and dropped[0]:
@@ -8333,13 +8362,18 @@ def play(apis, ctype, item_id, series_id=None, url=None, alt=None, subs="", pref
     # (ani sloučená kopie) by se rozjela, proto žádné `alts`
     replay = sw_replay(action="play", type=ctype, id=item_id, series=series_id, alt=alt, url=chosen.get("url"),
                        subs="|".join(chosen.get("subtitles") or []))
+    auto_next = on("play_next", "false")
+    following = (following_episode(meta, video, series_id or split_episode_id(item_id)[0], alt)
+                 if video and not sw and auto_next else None)
     mark_playing(item_id, stats_title, year if year.isdigit() else None, "series" if video else ctype,
                 stream_url=chosen.get("url"), stream_subs="|".join(chosen.get("subtitles") or []),
                 stream_langs=list(chosen.get("langs") or []), replay=replay,
                 # soubor se rozklíčoval, ale nerozjel (mrtvý odkaz) – služba pak otevře výběr streamu
-                pick=None if sw else build_url(action="title", type=ctype, id=item_id, series=series_id, alt=alt))
+                pick=None if sw else build_url(action="title", type=ctype, id=item_id, series=series_id, alt=alt),
+                following=following)
     xbmcplugin.setResolvedUrl(HANDLE, True, li)
-    if video and not sw:
+    # s `play_next` se Up Next nevolá – nabídka by byla dvakrát
+    if video and not sw and not auto_next:
         upnext_notify(meta, video, series_id or split_episode_id(item_id)[0], alt)
 
 

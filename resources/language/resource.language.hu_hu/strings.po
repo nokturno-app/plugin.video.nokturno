@@ -3868,3 +3868,23 @@ msgstr "új epizódok {} óta"
 msgctxt "#31153"
 msgid "Recently added"
 msgstr "Legutóbb hozzáadott"
+
+msgctxt "#31154"
+msgid "may stutter"
+msgstr "akadozhat"
+
+msgctxt "#31155"
+msgid "Play the next episode after one ends"
+msgstr "A rész vége után a következő indítása"
+
+msgctxt "#31156"
+msgid "When an episode plays to the end, a 10 second countdown runs and then the next released episode starts. The countdown can be cancelled. After three episodes in a row Nokturno asks whether you are still watching. While this is on, the Up Next add-on offer is not used."
+msgstr "Ha egy rész végigért, 10 másodperces visszaszámlálás után elindul a következő megjelent rész. A visszaszámlálás megszakítható. Három egymás utáni rész után a Nokturno megkérdezi, hogy még nézed-e. Bekapcsolva az Up Next kiegészítő ajánlata nem használatos."
+
+msgctxt "#31157"
+msgid "Next episode in %d s"
+msgstr "Következő rész %d mp múlva"
+
+msgctxt "#31158"
+msgid "Still watching? Play the next episode?"
+msgstr "Még nézed? Indulhat a következő rész?"

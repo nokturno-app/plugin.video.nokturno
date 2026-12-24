@@ -73,7 +73,9 @@ class SparePool(ThreadPoolExecutor):
             except queue.Empty:
                 break
             if item is not None:
-                item.run()
+                # od Pythonu 3.14 chce `run` kontext vlákna
+                context = getattr(self, "_create_worker_context", None)
+                item.run(context()) if context else item.run()
         return future
 
     def _after_close(self, fn, args, kwargs):

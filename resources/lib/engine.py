@@ -86,18 +86,18 @@ SIZE_TOLERANCE = 0.25  # GB – Luna a WebShare zaokrouhlují velikost jinak
 SUBS_MAX = 3
 LONG_SEASON = 40   # TMDB bere seriál jako jedinou sezónu o aspoň tolika dílech → zkusit rozdělení podle zdroje
 SEARCH_CACHE_TTL = 43200      # 12 h – seznam nalezených titulů podle dotazu (Luna, WebShare fulltext)
-STREAMS_CACHE_TTL = 259200    # 72 h – výsledek jednoho zdroje k titulu (`src1:`, viz `Engine._source_sigs`)
-# Zdroj, který neodpověděl, se 10 minut nezkouší znovu (prázdný záznam `src1:…:p`) — jinak by se
+STREAMS_CACHE_TTL = 259200    # 72 h – výsledek jednoho zdroje k titulu (`src2:`, viz `Engine._source_sigs`)
+# Zdroj, který neodpověděl, se 10 minut nezkouší znovu (prázdný záznam `src2:…:p`) — jinak by se
 # při dalším otevření titulu čekalo až 20 s na tentýž zdroj. Výpadek se opraví sám za 10 minut.
 STREAMS_PARTIAL_TTL = 600
-# Titul, ke kterému žádný zdroj nic nenašel, se 20 minut znovu nehledá (záznam `src1:…:n` u každého
+# Titul, ke kterému žádný zdroj nic nenašel, se 20 minut znovu nehledá (záznam `src2:…:n` u každého
 # zdroje, který čistě odpověděl prázdnem). Zdroj s výpadkem se nezapisuje – výpadek není „nic“.
 EMPTY_CACHE_TTL = 1200
 # S volbou `stale_streams` se výsledek zdroje starší než 72 h, ale ne než tohle, použije hned a celý
 # seznam se na pozadí obnoví. Konec lhůty drží i `Store.prune_cache`, který staré soubory maže.
 STREAMS_STALE_TTL = 14 * 86400
 # Verze klíče cache zdrojů — zvednout, když se změní tvar nebo filtr výsledku zdroje.
-SOURCE_CACHE_PREFIX = "src1:"
+SOURCE_CACHE_PREFIX = "src2:"
 
 _LOGGER = logging.getLogger(__name__)
 # hlavičky souborů se čtou souběžně. 16 vláken místo 8 nic nezrychlilo (Office 2026-09-18,
@@ -311,6 +311,12 @@ ONE_WORD_NEXT = RELEASE_TAGS | frozenset((
     "cam", "camrip", "hdcam", "ts", "hdts", "telesync", "tc", "telecine", "kino", "kinorip",
     "scr", "dvdscr", "screener", "hdrip", "czsk",
 ))
+# slova, která smí stát s pomlčkou před jednoslovným názvem („Marvel - Titul“) – jiná slova
+# tam znamenají název jiného titulu
+PREFIX_WORDS = frozenset((
+    "marvel", "star", "wars", "disney", "pixar", "netflix", "hbo", "serial", "novinka", "horor",
+    "komedie", "drama", "akcni", "thriller", "scifi", "pohadka", "animovany",
+))
 # „See - Vidět“, „Avengers (The Avengers)“ — jiné slovo za oddělovačem je jiný název téhož titulu
 ONE_WORD_SEP_RE = re.compile(r"\s[-–|:]\s|[(\[]")
 
@@ -383,7 +389,7 @@ def _title_pattern(text):
     return raw, [], True
 
 
-def _prefix_ok(folded, spans, first):
+def _prefix_ok(folded, spans, first, group, variants=()):
     """Smí název titulu v souboru stát až za textem před ním? (viz `_title_leads`)"""
     before = [t for t, _e in spans[:first]]
     # krátká slova (≤ 2 znaky) patří k názvu — „S čerty nejsou žerty“ začíná krátkým „S“,
@@ -392,6 +398,10 @@ def _prefix_ok(folded, spans, first):
         return True
     start = spans[first][1] - len(spans[first][0])
     prefix = folded[:start].rstrip(" ._")
+    # u jednoslovného názvu pomlčka nestačí: „Jiný seriál - Titul“ je díl jiného titulu
+    if len(group) == 1 and prefix.endswith(("-", "–", ":")):
+        return all(t in RELEASE_TAGS or t.isdigit() or len(t) <= 2 or t in PREFIX_WORDS
+                   or any(t in other for other in variants) for t in before)
     return prefix.endswith(("-", "–", "|", ":", "]", ")"))
 
 
@@ -465,7 +475,7 @@ def _title_leads(folded, pattern, movie, variants=(), strict_next=False):
             # Název smí začínat až za jiným textem jen tehdy, když je to značka (webu,
             # jazyka, kvality) nebo předpona oddělená závorkou či pomlčkou. Jinak prošel
             # český idiom „Seber si svých pět švestek“ u filmu „Pět švestek“ (2026).
-            if first and not _prefix_ok(folded, spans, first):
+            if first and not _prefix_ok(folded, spans, first, group, variants):
                 continue
             last = long_spans[i + n - 1][0]
             break

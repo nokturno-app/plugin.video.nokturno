@@ -531,6 +531,8 @@ def arrange(streams, pref_lang="", hide_sd=False, max_size_gb=0.0, order="source
     elif pref_lang or pref_surround:
         # bez řazení: jen preferovaný jazyk / 5.1 dopředu, pořadí uvnitř skupin zachovat
         keyed.sort(key=lambda p: (lang_group(p[1]), verified(p[1]), surround_key(p[1])))
+    # soubor, který se bude po síti sekat (zvuk daleko od obrazu), až na konec; neschovává se
+    keyed.sort(key=lambda p: bool((p[1].get("_media") or {}).get("far_audio")))
     return [s for _, s in keyed]
 
 

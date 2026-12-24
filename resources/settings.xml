@@ -1091,6 +1091,11 @@
           <default>true</default>
           <control type="toggle"/>
         </setting>
+        <setting id="play_next" type="boolean" label="31155" help="31156">
+          <level>0</level>
+          <default>false</default>
+          <control type="toggle"/>
+        </setting>
       </group>
       <group id="downloads" label="30071">
         <setting id="download_dir" type="path" label="30087" help="30323">

@@ -8,6 +8,8 @@ Test bez Kodi: python3 webshare_api.py <email> <heslo|hash> matrix
 """
 import hashlib
 import re
+import threading
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -21,6 +23,7 @@ TIMEOUT = 20
 ITOA64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 SORTS = ("", "recent", "rating", "largest", "smallest")
 SEARCH_TTL = 12 * 3600  # cache hledání jde smazat ručně — akce „Vymazat cache API“
+LOGIN_RETRY_S = 60  # po selhání přihlášení se souběžné a další dotazy tolik sekund nepřihlašují znovu
 
 
 def _to64(v, n):
@@ -88,6 +91,8 @@ class WebshareApi:
         self.token = token or ""
         self.cache = cache
         self.cache_ttl = cache_ttl
+        self._login_lock = threading.Lock()
+        self._login_failed = None   # (čas, chyba) posledního neúspěšného přihlášení
 
     # --- HTTP -------------------------------------------------------------
     def _call(self, endpoint, **data):
@@ -121,16 +126,34 @@ class WebshareApi:
             raise WebshareError("login: bez tokenu")
         return self.token
 
+    def _ensure_login(self, stale=""):
+        """Přihlásí jen jednou pro všechny souběžné dotazy. `stale` = token, který server odmítl;
+        má-li klient už jiný, přihlásil se mezitím někdo jiný. Neúspěch se `LOGIN_RETRY_S` pamatuje."""
+        with self._login_lock:
+            if self.token and self.token != stale:
+                return
+            if self._login_failed:
+                when, err = self._login_failed
+                if time.monotonic() - when < LOGIN_RETRY_S:
+                    raise type(err)(str(err))
+            try:
+                self.login()
+            except WebshareError as e:
+                self._login_failed = (time.monotonic(), e)
+                raise
+            self._login_failed = None
+
     def _with_token(self, endpoint, **data):
         """Zavolá endpoint; při odmítnutí serverem (typicky prošlý token) se jednou
         přihlásí znovu. Síťová chyba (timeout, DNS) se nezkouší znovu — dřív to
         znamenalo salt + login + opakování, tedy tři požadavky a dvojí čekání navíc."""
         if not self.token:
-            self.login()
+            self._ensure_login()
+        used = self.token
         try:
-            return self._call(endpoint, wst=self.token, **data)
+            return self._call(endpoint, wst=used, **data)
         except WebshareApiError:
-            self.login()
+            self._ensure_login(stale=used)
             return self._call(endpoint, wst=self.token, **data)
 
     # --- soubory ----------------------------------------------------------

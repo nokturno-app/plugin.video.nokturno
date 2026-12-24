@@ -10,7 +10,8 @@ Umí tři kontejnery, jiné se tiše přeskočí:
 * **Matroska** – stopy jsou hned na začátku, jeden dotaz stačí.
 * **AVI** – totéž, jen se v RIFF hledá `strh`/`strf` (u obrazu i FourCC kodeku).
 * **MP4** – popis stop (`moov`) bývá až na konci souboru, pak se dotahuje
-  druhým dotazem na jeho konec.
+  druhým dotazem na jeho konec. Z celého `moov` se přitom pozná i zvuk uložený
+  daleko od obrazu (`far_audio`), se kterým se přehrávání po síti seká.
 
 Kodek obrazu jde do výsledku `probe()` jako `vcodec` (HEVC, AVC, AV1…), Dolby Vision
 jako `dv` (`{"profile", "compat"}`) a HDR jako `hdr` (`PQ` = HDR10/HDR10+, `HLG`).
@@ -19,6 +20,7 @@ Výstup je řetězec ve tvaru, který čte `streams.parse_stream`, tedy
 `Zvuk: CZ 5.1 EN 2.0`. Jazyky se překládají na dvoupísmenné kódy; co se přeložit
 nedá, se zahodí, ať se do popisku nedostane šum.
 """
+import bisect
 import struct
 import urllib.parse
 import urllib.request
@@ -29,6 +31,8 @@ from safe_redirect import OPENER as _SAFE_OPENER
 HEAD = 128 * 1024      # začátek souboru: na Matrosku i AVI bohatě stačí
 # `moov` u MP4 se dotahuje po oknech; skoro vždy stačí to první
 MOOV_WINDOWS = (512 * 1024, 2 * 1024 * 1024, 6 * 1024 * 1024)
+# zvuk dál od obrazu (ve stejném čase filmu) přehrávač nestihne číst jedním spojením
+FAR_AUDIO = 32 * 1024 * 1024
 TIMEOUT = 20
 UA = "Mozilla/5.0 (compatible; Nokturno/1.0)"
 
@@ -408,14 +412,90 @@ def _from_mp4(buf):
     return tracks, duration[0]
 
 
+def _mp4_chunks(buf, start, end):
+    """Tabulky jedné stopy → (druh z `hdlr`, začátky chunků v sekundách, jejich pozice v souboru).
+    Stopa jiného druhu než obraz a zvuk vrací prázdné seznamy. Vadné tabulky vyhodí výjimku."""
+    tables = {}
+
+    def walk(i, j):
+        for kind, body, stop in _mp4_boxes(buf, i, j):
+            if kind in (b"mdia", b"minf", b"stbl"):
+                walk(body, stop)
+            elif kind == b"hdlr":
+                # v QuickTime je `hdlr` ve stopě dvakrát (mdia i minf), platí první
+                tables.setdefault(kind, buf[body + 8:body + 12])
+            else:
+                tables[kind] = (body, stop)
+
+    def table(kind, fmt):
+        body, stop = tables[kind]
+        count = struct.unpack(">I", buf[body + 4:body + 8])[0]
+        width = struct.calcsize(">" + fmt)
+        if body + 8 + count * width > stop:
+            raise ValueError("tabulka MP4 je delší než blok")
+        return [struct.unpack_from(">" + fmt, buf, body + 8 + k * width) for k in range(count)]
+
+    walk(start, end)
+    handler = tables.get(b"hdlr")
+    if handler not in (b"vide", b"soun"):
+        return handler, [], []
+    body = tables[b"mdhd"][0]
+    timescale = struct.unpack_from(">I", buf, body + (12 if buf[body] == 0 else 20))[0]
+    offsets = [o for o, in (table(b"stco", "I") if b"stco" in tables else table(b"co64", "Q"))]
+    per_chunk = table(b"stsc", "III")
+    durations = iter(table(b"stts", "II"))
+    times, ticks, run = [], 0, 0
+    left, delta = next(durations)
+    for chunk in range(1, len(offsets) + 1):
+        if run + 1 < len(per_chunk) and per_chunk[run + 1][0] <= chunk:
+            run += 1
+        times.append(ticks / timescale)
+        samples = per_chunk[run][1]
+        while samples:
+            step = min(samples, left)
+            ticks += step * delta
+            samples -= step
+            left -= step
+            if not left:
+                left, delta = next(durations, (1 << 60, 0))
+    return handler, times, offsets
+
+
+def _mp4_far_audio(moov):
+    """Leží zvuk v souboru daleko od obrazu, který se hraje ve stejnou chvíli?
+
+    `moov` je celý blok. Porovnává se jen podle času (pořadí chunků obou stop si neodpovídá),
+    u první obrazové a první zvukové stopy v pěti místech filmu. Cokoli chybějícího nebo
+    nesmyslného = False."""
+    try:
+        tracks = {}
+        for kind, body, stop in _mp4_boxes(moov, 0, len(moov)):
+            if kind != b"moov":
+                continue
+            for sub, sbody, sstop in _mp4_boxes(moov, body, stop):
+                if sub == b"trak":
+                    handler, times, offsets = _mp4_chunks(moov, sbody, sstop)
+                    tracks.setdefault(handler, (times, offsets))
+        (video_t, video_o), (audio_t, audio_o) = tracks[b"vide"], tracks[b"soun"]
+        worst = 0
+        for part in (0.1, 0.3, 0.5, 0.7, 0.9):
+            when = video_t[-1] * part
+            worst = max(worst, abs(video_o[bisect.bisect_right(video_t, when) - 1]
+                                   - audio_o[bisect.bisect_right(audio_t, when) - 1]))
+        return worst > FAR_AUDIO
+    except Exception:  # noqa: BLE001 – poškozená nebo neúplná tabulka
+        return False
+
+
 def _mp4_remote(url, head, opener=None):
-    """Stopy z MP4, kde `moov` leží až za daty.
+    """Stopy z MP4, kde `moov` leží až za daty → (stopy, délka, zvuk daleko od obrazu).
 
     Výřez z konce souboru nestačí: `moov` má u dlouhého filmu klidně pár
     megabajtů, takže by v něm byl jen jeho ocas. Pozice se proto počítá z řetězu
     bloků — hlavička dá délku `mdat` a podle ní se skáče dál. Samotný `moov` se
     pak dotahuje po oknech a přestane se, jakmile se najde zvuk; popis stop leží
-    na jeho začátku, obsáhlé tabulky vzorků až za ním.
+    na jeho začátku, obsáhlé tabulky vzorků až za ním. Na `far_audio` jsou potřeba
+    i ty, takže se u `moov` do velikosti největšího okna dotáhne i zbytek.
     """
     pos, buf, base = 0, head, 0
     for _hop in range(16):
@@ -423,10 +503,10 @@ def _mp4_remote(url, head, opener=None):
             try:
                 buf = fetch(url, start=pos, length=4096, opener=opener)
             except Exception:  # noqa: BLE001
-                return [], 0
+                return [], 0, False
             base = pos
             if len(buf) < 16:
-                return [], 0
+                return [], 0, False
         i = pos - base
         size = struct.unpack(">I", buf[i:i + 4])[0]
         kind, header = buf[i + 4:i + 8], 8
@@ -434,22 +514,31 @@ def _mp4_remote(url, head, opener=None):
             size = struct.unpack(">Q", buf[i + 8:i + 16])[0]
             header = 16
         if size < header:
-            return [], 0
+            return [], 0, False
         if kind == b"moov":
             for window in MOOV_WINDOWS:
                 want = min(size, window)
                 try:
                     body = fetch(url, start=pos, end=pos + want - 1, opener=opener)
                 except Exception:  # noqa: BLE001
-                    return [], 0
+                    return [], 0, False
                 tracks, duration = _from_mp4(body)
                 # mvhd bývá na začátku moov, takže délku má i první, nejmenší okno —
                 # ta se tedy nezahazuje, i když se pro zvuk musí sáhnout po dalším
-                if any(t.get("type") == 2 for t in tracks) or want >= size:
-                    return tracks, duration
-            return [], 0
+                found = any(t.get("type") == 2 for t in tracks)
+                if found or want >= size:
+                    far = False
+                    if found and size <= MOOV_WINDOWS[-1]:
+                        try:
+                            if want < size:
+                                body += fetch(url, start=pos + want, end=pos + size - 1, opener=opener)
+                            far = len(body) >= size and _mp4_far_audio(body)
+                        except Exception:  # noqa: BLE001 – stopy už máme, jen se nepozná `far_audio`
+                            pass
+                    return tracks, duration, far
+            return [], 0, False
         pos += size
-    return [], 0
+    return [], 0, False
 
 
 # --- dohromady --------------------------------------------------------------
@@ -484,6 +573,7 @@ def probe(url, opener=None):
     (síť, server bez Range, vypršelý odkaz) nebo neposlal nic, výsledek nese
     navíc `unreachable=True` — na rozdíl od nerozpoznaného kontejneru nebo
     poškozené hlavičky, kde se soubor stáhnout dá, jen mu nerozumíme.
+    `far_audio=True` = MP4 se zvukem daleko od obrazu (zkoumá se jen s `moov` mimo začátek).
     """
     empty = {"audio": [], "subs": [], "width": 0, "height": 0, "duration": 0, "size": 0}
     try:
@@ -492,7 +582,7 @@ def probe(url, opener=None):
         return dict(empty, unreachable=True)
     if not head:
         return dict(empty, unreachable=True)
-    is_avi = False
+    is_avi = far = False
     try:
         if head[:4] == b"\x1a\x45\xdf\xa3":
             tracks, duration = _from_mkv(head)
@@ -502,7 +592,7 @@ def probe(url, opener=None):
         elif head[4:8] == b"ftyp":
             tracks, duration = _from_mp4(head)
             if not any(t.get("type") == 2 for t in tracks):
-                tracks, duration = _mp4_remote(url, head, opener)
+                tracks, duration, far = _mp4_remote(url, head, opener)
         else:
             return empty
     except Exception:  # noqa: BLE001 – poškozená nebo neúplná hlavička
@@ -535,6 +625,8 @@ def probe(url, opener=None):
         out["stereo3d"] = True
     if is_avi:
         out["avi"] = True
+    if far:
+        out["far_audio"] = True
     return out
 
 

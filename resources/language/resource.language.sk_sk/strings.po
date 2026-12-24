@@ -3870,3 +3870,23 @@ msgstr "nové diely od {}"
 msgctxt "#31153"
 msgid "Recently added"
 msgstr "Naposledy pridané"
+
+msgctxt "#31154"
+msgid "may stutter"
+msgstr "môže sa sekať"
+
+msgctxt "#31155"
+msgid "Play the next episode after one ends"
+msgstr "Po skončení dielu pustiť ďalší"
+
+msgctxt "#31156"
+msgid "When an episode plays to the end, a 10 second countdown runs and then the next released episode starts. The countdown can be cancelled. After three episodes in a row Nokturno asks whether you are still watching. While this is on, the Up Next add-on offer is not used."
+msgstr "Po dohraní dielu sa 10 sekúnd odpočítava a potom sa spustí ďalší vydaný diel. Odpočet sa dá zrušiť. Po troch dieloch za sebou sa Nokturno opýta, či ešte pozeráš. Keď je voľba zapnutá, ponuka doplnku Up Next sa nepoužije."
+
+msgctxt "#31157"
+msgid "Next episode in %d s"
+msgstr "Ďalší diel o %d s"
+
+msgctxt "#31158"
+msgid "Still watching? Play the next episode?"
+msgstr "Ešte pozeráš? Pustiť ďalší diel?"

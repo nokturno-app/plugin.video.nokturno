@@ -3870,3 +3870,23 @@ msgstr ""
 msgctxt "#31153"
 msgid "Recently added"
 msgstr ""
+
+msgctxt "#31154"
+msgid "may stutter"
+msgstr ""
+
+msgctxt "#31155"
+msgid "Play the next episode after one ends"
+msgstr ""
+
+msgctxt "#31156"
+msgid "When an episode plays to the end, a 10 second countdown runs and then the next released episode starts. The countdown can be cancelled. After three episodes in a row Nokturno asks whether you are still watching. While this is on, the Up Next add-on offer is not used."
+msgstr ""
+
+msgctxt "#31157"
+msgid "Next episode in %d s"
+msgstr ""
+
+msgctxt "#31158"
+msgid "Still watching? Play the next episode?"
+msgstr ""

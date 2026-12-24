@@ -105,6 +105,9 @@ ENDED_SLACK = 60    # s – „Ended“ dál od konce než tohle je přerušený
 MIN_RESUME = 90  # s – po takové době přehrávání patří titul do rozkoukaných
 SAVE_EVERY = 30  # s – jak často se za běhu přepisuje pozice rozkoukaného
 POLL = 5
+NEXT_COUNTDOWN = 10      # s – odpočet před dalším dílem (`play_next`)
+NEXT_ASK_AFTER = 3       # po tolika automaticky spuštěných dílech za sebou se místo odpočtu ptát
+NEXT_ASK_CLOSE_MS = 60000
 MESSAGE_DELAY = 30       # po startu Kodi nechat doběhnout skin, než může přijít modální Dialog().ok()
 WARM_DELAY = 180          # po startu Kodi nechat nejdřív doběhnout skin a widgety
 WARM_EVERY = int(2.5 * 3600)   # pod TTL žebříčků Sosáče (3 h); s WARM_PROP se cache obnoví i před vypršením
@@ -249,6 +252,8 @@ class Player(xbmc.Player):
         self.store = store
         self.stats = stats
         self.sw = None   # SyncWatchManager — události přehrávače jdou i do skupiny
+        self.auto = False   # právě spouštěný soubor pustila služba sama (další díl)
+        self.streak = 0     # kolik dílů za sebou takhle začalo
         self.reset()
 
     def reset(self):
@@ -265,6 +270,9 @@ class Player(xbmc.Player):
         self.removed = False  # uživatel titul během přehrávání odebral z Pokračovat
 
     def onAVStarted(self):
+        # ruční spuštění počítání automatických dílů nuluje
+        self.streak = self.streak + 1 if self.auto else 0
+        self.auto = False
         # předchozí titul uzavřít dřív, než ho přepíše nový
         self.finish()
         raw = xbmcgui.Window(10000).getProperty(PROP)
@@ -597,11 +605,43 @@ class Player(xbmc.Player):
         # pozice byla u konce. „Ended“ chodí i po přerušeném streamu uprostřed filmu (Sony BRAVIA
         # 10.13.3: částečný přenos, chyby MediaCodec) – film se pak označil jako zhlédnutý,
         # zmizel z Pokračovat ve sledování a pozice se ztratila
+        following = None
         if self.item and self.total > 0 and self.total - self.position <= ENDED_SLACK:
             self.position = self.total
+            following = self.item.get("next")   # před `finish`, ten položku zahodí
         self.finish()
+        if following:
+            start_thread(self.play_following, following, name="nokturno-next")
+
+    def play_following(self, following):
+        """Po řádném konci dílu pustí další: s odpočtem, který jde zrušit, po `NEXT_ASK_AFTER`
+        dílech za sebou jen na výslovné potvrzení."""
+        monitor = xbmc.Monitor()
+        name = following.get("title") or ""
+        ask = self.streak >= NEXT_ASK_AFTER
+        if ask:
+            if not xbmcgui.Dialog().yesno(L(30000, "Nokturno"),
+                                          f"{L(31158, 'Díváš se ještě? Pustit další díl?')}[CR]{name}",
+                                          autoclose=NEXT_ASK_CLOSE_MS):
+                return
+        else:
+            bar = xbmcgui.DialogProgress()
+            bar.create(L(30000, "Nokturno"), name)
+            try:
+                for left in range(NEXT_COUNTDOWN, 0, -1):
+                    bar.update(100 * (NEXT_COUNTDOWN - left) // NEXT_COUNTDOWN, f"{Lf(31157, left)}[CR]{name}")
+                    if (monitor.waitForAbort(1) or bar.iscanceled() or QUITTING.is_set()
+                            or xbmc.Player().isPlaying()):
+                        return
+            finally:
+                bar.close()
+        if monitor.abortRequested() or QUITTING.is_set() or xbmc.Player().isPlaying():
+            return
+        self.auto = not ask   # potvrzení na dotaz je ruční spuštění, počítá se znovu od nuly
+        xbmc.executebuiltin("PlayMedia(%s)" % following["url"])
 
     def onPlayBackError(self):
+        self.auto = False
         self.reset()
         # stream Nokturna se nerozjel (typicky uložený stream z Pokračovat, který zmizel ze zdroje):
         # bez výběru streamu by na ovladači bez dlouhého stisku nešlo zkusit jiný
