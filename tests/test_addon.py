@@ -3816,6 +3816,15 @@ class TestDalsiDilPoSkonceni(unittest.TestCase):
                        {"event": "onPlayBackStopped"}, {"event": "onPlayBackError"}):
             self.assertEqual(self.konec(**kwargs)[0], [], kwargs)
 
+    def test_ceka_na_zavreni_okna_odpoctu(self):
+        """Přehrání spuštěné během zavírání okna průběhu zamrazí Kodi."""
+        visible = [True, True, False]
+        with mock.patch.object(xbmc, "getCondVisibility", side_effect=lambda _c: visible.pop(0)):
+            self.assertEqual(self.konec()[0], ["PlayMedia(plugin://dalsi)"])
+        self.assertEqual(visible, [])
+        with mock.patch.object(xbmc, "getCondVisibility", return_value=True):
+            self.assertEqual(self.konec()[0], [])
+
     def test_po_trech_dilech_dotaz(self):
         played, yesno, _player = self.konec(streak=3)
         self.assertEqual((played, yesno.call_args.kwargs["autoclose"]), ([], 60000))

@@ -108,6 +108,7 @@ POLL = 5
 NEXT_COUNTDOWN = 10      # s – odpočet před dalším dílem (`play_next`)
 NEXT_ASK_AFTER = 3       # po tolika automaticky spuštěných dílech za sebou se místo odpočtu ptát
 NEXT_ASK_CLOSE_MS = 60000
+PROGRESS_CLOSE_LIMIT = 5  # s – jak dlouho čekat, než okno odpočtu opravdu zmizí
 MESSAGE_DELAY = 30       # po startu Kodi nechat doběhnout skin, než může přijít modální Dialog().ok()
 WARM_DELAY = 180          # po startu Kodi nechat nejdřív doběhnout skin a widgety
 WARM_EVERY = int(2.5 * 3600)   # pod TTL žebříčků Sosáče (3 h); s WARM_PROP se cache obnoví i před vypršením
@@ -613,6 +614,21 @@ class Player(xbmc.Player):
         if following:
             start_thread(self.play_following, following, name="nokturno-next")
 
+    @staticmethod
+    def progress_gone(monitor):
+        """Počká, až okno průběhu dozavírá animaci; `False` = nezmizelo, nepouštět nic.
+
+        Když Kodi spouští plugin a nahoře je ještě `DialogProgress`, čeká na jeho konec přes tohle
+        okno (`CScriptRunner::WaitOnScriptResult`). Jakmile okno zmizí, přestane hlavní vlákno
+        zpracovávat zprávy a Kodi zamrzne (Office 2026-12-24, dvakrát ze dvou). `Window.IsVisible`
+        na rozdíl od `Window.IsActive` počítá i okno, které se právě zavírá."""
+        for _ in range(PROGRESS_CLOSE_LIMIT * 10):
+            if not xbmc.getCondVisibility("Window.IsVisible(progressdialog)"):
+                return True
+            if monitor.waitForAbort(0.1):
+                return False
+        return False
+
     def play_following(self, following):
         """Po řádném konci dílu pustí další: s odpočtem, který jde zrušit, po `NEXT_ASK_AFTER`
         dílech za sebou jen na výslovné potvrzení."""
@@ -635,6 +651,8 @@ class Player(xbmc.Player):
                         return
             finally:
                 bar.close()
+            if not self.progress_gone(monitor):
+                return
         if monitor.abortRequested() or QUITTING.is_set() or xbmc.Player().isPlaying():
             return
         self.auto = not ask   # potvrzení na dotaz je ruční spuštění, počítá se znovu od nuly
