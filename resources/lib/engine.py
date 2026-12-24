@@ -1087,28 +1087,32 @@ class Engine:
             checks["storage"] = lambda: accounts_lib.storage(prvni)
         return checks
 
-    def refresh_accounts(self, only=None, warn_days=accounts_lib.WARN_DAYS, deep=True,
-                         timeout=25, workers=4):
+    def refresh_accounts(self, only=None, warn_days=accounts_lib.WARN_DAYS, deep=True, workers=4):
         """Zjistí stav účtů po síti a uloží ho pro `accounts()`.
 
         Patří na pozadí — služba v Kodi, časovač v HA. Jeden dotaz na zdroj;
         HellSpy se neptá vůbec, jen si přečte vlastní pauzu. `only` omezí obnovu
         na vyjmenované zdroje, `deep=False` vynechá to, co stojí víc než jeden
         dotaz (ověření tokenu Luny dotazem na streamy, profil CZtoru).
+
+        Končí-li hostitel, vyhodí `Aborted` a neuloží nic (Office 2026-12-24: Kodi při
+        vypnutí čekalo na timeouty zdrojů a Android ho mezitím na pozadí zmrazil).
         """
+        self._check_stop()
         checks = self._account_checks(only=only, warn_days=warn_days, deep=deep)
         if not checks:
             return self.accounts()
         vysledky = {}
-        with SparePool(max_workers=max(1, min(workers, len(checks)))) as pool:
-            futures = {name: pool.submit(fn) for name, fn in checks.items()}
-            for name, future in futures.items():
-                try:
-                    vysledky[name] = future.result(timeout=timeout)
-                except Exception as err:  # noqa: BLE001 – přesně tohle chceme uživateli ukázat
-                    _LOGGER.debug("stav účtu %s: %s", name, err)
-                    vysledky[name] = {"level": accounts_lib.FAIL, "code": _account_fail_code(err),
-                                      "detail": {"error": str(err)[:120]}}
+        pool = SparePool(max_workers=max(1, min(workers, len(checks))))
+        futures = {name: pool.submit(fn) for name, fn in checks.items()}
+        gather(pool, list(futures.values()), self.should_stop)
+        for name, future in futures.items():
+            try:
+                vysledky[name] = future.result()
+            except Exception as err:  # noqa: BLE001 – přesně tohle chceme uživateli ukázat
+                _LOGGER.debug("stav účtu %s: %s", name, err)
+                vysledky[name] = {"level": accounts_lib.FAIL, "code": _account_fail_code(err),
+                                  "detail": {"error": str(err)[:120]}}
         now = time.time()
         # Když se nešlo dostat na žádný zdroj, který po síti opravdu volá, je bez
         # sítě tohle zařízení, ne ty zdroje — na mobilu typicky Kodi na pozadí

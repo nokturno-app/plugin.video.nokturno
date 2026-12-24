@@ -9052,6 +9052,10 @@ set_host_stop(should_stop)   # úlohy na pozadí v jádru se po žádosti o kone
 def main(query):
     close_pools(False)   # další běh ve stejném interpretu (reuse invoker, testy)
     try:
+        action = dict(urllib.parse.parse_qsl(query.lstrip("?"))).get("action") or ""
+        if should_stop():
+            _close(action)   # spuštěno těsně před vypnutím Kodi — nic nezačínat, čekalo by na nás
+            return
         # zrušená volba střediska „HA i dashboard"; patří sem, ne do `migrate_on_start`
         # — ta běží na úrovni modulu, tedy dřív, než je tahle funkce definovaná
         migrate_sync_mode()
@@ -9060,7 +9064,6 @@ def main(query):
         migrate_luna_default()
         migrate_third_party_default()
         migrate_catalogs_v2()
-        action = dict(urllib.parse.parse_qsl(query.lstrip("?"))).get("action") or ""
         # do nastavení a k textu podmínek se uživatel musí dostat i bez souhlasu — jinak
         # by neměl kde ho dát (přepínač je první kategorie nastavení)
         if action not in TERMS_FREE and not ensure_terms():
@@ -9106,14 +9109,17 @@ def drain_threads(limit=None):
             if t is not me and t is not threading.main_thread() and t.is_alive():
                 t.join(max(0.0, until - time.monotonic()))
 
-    start = time.monotonic()
-    wait(start + limit * 2 / 3)
-    # co pořád visí na odpovědi serveru (čtení TLS, `ssl.py:1166`), by doběhlo až na vlastní
-    # timeout a Kodi by interpret zabilo s běžícím vláknem → SIGSEGV v `PyEval_ReleaseThread`
-    # (obývák 2026-11-17); přerušené spojení vlákno uvolní hned
-    if keepalive.abort_all():
-        wait(start + limit)
-    left = [t for t in threading.enumerate() if t is not me and t is not threading.main_thread() and t.is_alive()]
+    if should_stop():
+        left = keepalive.drain(limit / 6, limit)   # Kodi se vypíná, na nic se nečeká
+    else:
+        start = time.monotonic()
+        wait(start + limit * 2 / 3)
+        # co pořád visí na odpovědi serveru (čtení TLS, `ssl.py:1166`), by doběhlo až na vlastní
+        # timeout a Kodi by interpret zabilo s běžícím vláknem → SIGSEGV v `PyEval_ReleaseThread`
+        # (obývák 2026-11-17); přerušené spojení vlákno uvolní hned
+        if keepalive.abort_all():
+            wait(start + limit)
+        left = [t for t in threading.enumerate() if t is not me and t is not threading.main_thread() and t.is_alive()]
     if not left:
         return 0
     frames = sys._current_frames()

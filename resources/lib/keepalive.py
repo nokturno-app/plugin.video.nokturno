@@ -16,6 +16,7 @@ produktu nezapne (`enable()`): testy, které podstrkují `urllib.request.urlopen
 fungují a nic nejde omylem po síti. Vypnutá, s proxy, s jiným schématem než http(s)
 a po přesměrování volá obyčejné `urllib.request.urlopen`.
 """
+import gc
 import http.client
 import io
 import socket
@@ -87,6 +88,51 @@ def abort_all():
         except OSError:
             pass              # už zavřené nebo nespojené
     return len(busy)
+
+
+def abort_sockets():
+    """Přeruší všechna spojení tohoto interpretu, i ta mimo fond. Vrací jejich počet.
+
+    `abort_all()` zná jen vlastní spojení. Luna, CZtor, FastShare, Sledujteto a úložiště jdou
+    přes obyčejné `urllib` a vlákno, které čeká na nedostupnou adresu, by drželo konec Kodi až
+    do timeoutu (20 s). `shutdown` probudí i vlákno, které spojení teprve navazuje.
+    Jen pro konec pluginu: třída `socket.socket` je v každém interpretu Kodi jiná, takže se
+    cizích doplňků nedotkne, ale všechna spojení toho našeho po volání nejdou použít."""
+    count = 0
+    for obj in gc.get_objects():
+        if not issubclass(type(obj), socket.socket):
+            continue
+        try:
+            socket.socket.shutdown(obj, socket.SHUT_RDWR)
+            count += 1
+        except OSError:
+            pass              # už zavřené nebo nespojené
+    return count
+
+
+def drain(grace, limit):
+    """Hostitel se vypíná: ostatním vláknům interpretu nechá `grace` s na doběhnutí, pak jim
+    přeruší spojení a počká nejvýš do `limit` s. Vrací vlákna, která běží i potom.
+
+    Kodi čeká na každé vlákno doplňku. Android přitom 10 s po zavření okna celý proces zmrazí
+    a nedokončené vypnutí zůstane viset, dokud se Kodi znovu neotevře (Office 2026-12-24)."""
+    me = threading.current_thread()
+
+    def alive():
+        return [t for t in threading.enumerate()
+                if t is not me and t is not threading.main_thread() and t.is_alive()]
+
+    def wait(until):
+        for t in alive():
+            t.join(max(0.0, until - time.monotonic()))
+
+    start = time.monotonic()
+    wait(start + grace)
+    while alive() and time.monotonic() < start + limit:
+        abort_all()           # i zákaz opakovat dotaz na novém spojení
+        abort_sockets()       # opakovaně: klient si po chybě může otevřít nové spojení
+        wait(min(start + limit, time.monotonic() + 0.25))
+    return alive()
 
 
 def _give(key, conn):

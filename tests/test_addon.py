@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
@@ -22,6 +23,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from unittest import mock
@@ -4106,6 +4108,62 @@ class TestPreruseniPriKonciKodi(unittest.TestCase):
         self.assertFalse(xbmc.Monitor().abortRequested(), "Monitor pluginu o konci neví")
         self.assertTrue(default.should_stop())
 
+    def test_po_quitu_se_nic_noveho_nespusti(self):
+        """Office 2026-12-24: vypnutí Kodi čekalo na obnovu účtů a na pozadí zamrzlo."""
+        xbmcaddon.settings["terms_ok"] = "true"
+        service.ServiceMonitor().onNotification("xbmc", "System.OnQuit", "{}")
+        with mock.patch.object(xbmc, "executeJSONRPC") as rpc:
+            service.rpc_directory("plugin://plugin.video.nokturno/?action=accounts_refresh")
+        rpc.assert_not_called()
+        with mock.patch.object(default, "router") as router:
+            default.main("action=accounts_refresh")
+        router.assert_not_called()
+        self.assertIs(xbmcplugin.ended[-1]["succeeded"], False)
+
+    def test_konec_prerusi_i_spojeni_mimo_fond(self):
+        """Vlákno čekající na odpověď přes obyčejné `urllib` musí skončit hned, ne po timeoutu."""
+        server = socket.create_server(("127.0.0.1", 0))   # spojení přijme, ale nikdy neodpoví
+        self.addCleanup(server.close)
+
+        def dotaz():
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{server.getsockname()[1]}/", timeout=20)
+            except Exception:  # noqa: BLE001 – přerušené spojení je tu správně
+                pass
+        vlakno = threading.Thread(target=dotaz, daemon=True)
+        vlakno.start()
+        time.sleep(0.3)
+        default.CANCEL.set()
+        start = time.monotonic()
+        default.drain_threads()
+        self.assertFalse(vlakno.is_alive())
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_sluzba_pri_vypnuti_neceka_na_sit(self):
+        """Office 2026-12-24: synchronizace držela službu 4 s, statistiky mají limit 10 s."""
+        uvolnit = threading.Event()
+        self.addCleanup(uvolnit.set)
+
+        class Monitor(service.ServiceMonitor):
+            def abortRequested(self):
+                service.mark_quitting()
+                return True
+
+        zakazane = ("Downloader", "SyncWatchManager", "Player", "refresh_tmdbhelper_player", "heal_repos",
+                    "service_started", "install_thread_hook", "warmer", "home_tiles_watch", "verify_worker")
+        with contextlib.ExitStack() as zasobnik:
+            for jmeno in zakazane:
+                zasobnik.enter_context(mock.patch.object(service, jmeno))
+            zasobnik.enter_context(mock.patch.object(service, "ServiceMonitor", Monitor))
+            zasobnik.enter_context(mock.patch.object(service, "QUIT_GRACE", 0.1))
+            zasobnik.enter_context(mock.patch.object(service, "QUIT_LIMIT", 0.5))
+            tick = zasobnik.enter_context(mock.patch.object(service, "stats_tick",
+                                                            side_effect=lambda *a, **kw: uvolnit.wait(20)))
+            start = time.monotonic()
+            service.main()
+        self.assertLess(time.monotonic() - start, 3)
+        tick.assert_called_once()
+
     def test_sluzba_pri_startu_smaze_stary_priznak(self):
         xbmcgui.Window(10000).setProperty(service.QUIT_PROP, "1")
         with mock.patch.object(service, "ServiceMonitor", side_effect=RuntimeError("stop")):
@@ -4157,8 +4215,11 @@ class TestPreruseniPriKonciKodi(unittest.TestCase):
             router.assert_called_once_with("action=favourites")
             release.assert_called_once_with(cancel=False)
             release.reset_mock()
-            router.side_effect = RuntimeError("pád")
-            default.CANCEL.set()
+
+            def pad(_query):
+                default.CANCEL.set()   # Kodi začne končit až během akce
+                raise RuntimeError("pád")
+            router.side_effect = pad
             with self.assertRaises(RuntimeError):
                 default.main("action=x")
             release.assert_called_once_with(cancel=True)

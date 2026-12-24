@@ -1016,6 +1016,8 @@ class AccountsChecker:
             except Exception as e:  # noqa: BLE001 – stav účtů nesmí shodit službu
                 log(f"obnova stavu zdrojů: {e}", xbmc.LOGWARNING)
                 return
+            if QUITTING.is_set():
+                return   # přerušená obnova nic neuložila a na oznámení už není čas
             if self.unreachable():
                 # bez sítě (na mobilu typicky hned po startu Kodi) by v menu stálo
                 # „neodpovídá" celých šest hodin, i kdyby se síť vrátila za minutu
@@ -1455,8 +1457,9 @@ def terms_ok():
 
 
 def rpc_directory(url):
-    """Jediná cesta služby do pluginu — proto tu sedí brána souhlasu."""
-    if not terms_ok():
+    """Jediná cesta služby do pluginu — proto tu sedí brána souhlasu a konce Kodi (na
+    plugin spuštěný po `System.OnQuit` by vypínání čekalo)."""
+    if QUITTING.is_set() or not terms_ok():
         return
     xbmc.executeJSONRPC(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "Files.GetDirectory",
                                     "params": {"directory": url, "media": "video"}}))
@@ -1693,6 +1696,8 @@ class ServiceMonitor(xbmc.Monitor):
 
 
 QUITTING = threading.Event()
+QUIT_GRACE = 1.0       # s – při vypnutí Kodi: čas na doběhnutí rozdělaných dotazů, pak se přeruší
+QUIT_LIMIT = 3.0       # s – déle služba na svá vlákna při vypnutí nečeká
 QUIT_WAIT_STEP = 0.5   # s – po jakých kouscích `ServiceMonitor.waitForAbort` kontroluje `QUITTING`
 
 
@@ -2000,7 +2005,15 @@ def main():
     # Vypnutí Kodi, restart doplňku po změně nastavení nebo jeho zakázání v
     # nastavení Kodi — tohle spolehlivě proběhne, skutečná odinstalace (smazání
     # složky) ne. I tak zpřesní čas posledního vidění o hodiny až šest.
-    stats_tick(stats, force=True)
+    if QUITTING.is_set():
+        # Kodi se vypíná: hlášení má vlastní vlákno (limit 10 s) a synchronizace nebo Trakt
+        # mohou zrovna čekat na síť — nic z toho nesmí vypnutí zdržet (`keepalive.drain`)
+        start_thread(stats_tick, stats, True, name="nokturno-stats")
+        left = keepalive.drain(QUIT_GRACE, QUIT_LIMIT)
+        if left:
+            log(f"při vypnutí běží {len(left)} vláken: {', '.join(t.name for t in left[:8])}", xbmc.LOGWARNING)
+    else:
+        stats_tick(stats, force=True)
     service_stopped(stats)
     log("stop")
 
