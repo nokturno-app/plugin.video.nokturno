@@ -7550,8 +7550,14 @@ def list_continue(apis):
     # meta každého seriálu je dotaz na síť (Luna 10 min, TMDB 30 dní v cache) — souběžně,
     # dřív se Pokračovat s deseti seriály otevíralo deset dotazů za sebou;
     # SparePool přežije „can't start new thread“ (Android) – Pokračovat se zobrazí, jen pomaleji
+    def dalsi_dil(snap):
+        found = next_episode(apis, snap)
+        # bez seznamu dílů: drží se tu výsledky až sta seriálů najednou a slabému boxu
+        # na tom došla paměť (MemoryError 2026-12-25)
+        return found and (found[0], {k: v for k, v in found[1].items() if k != "videos"})
+
     with SparePool(max_workers=6) as pool:
-        nalezeno = list(pool.map(lambda s: next_episode(apis, s), snaps))
+        nalezeno = list(pool.map(dalsi_dil, snaps))
     for snap, found in zip(snaps, nalezeno):
         if not found:
             continue

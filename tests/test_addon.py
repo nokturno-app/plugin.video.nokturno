@@ -8551,10 +8551,15 @@ class TestPokracovatVeSledovani(unittest.TestCase):
             return meta["videos"][1], meta
 
         with mock.patch.object(default, "next_episode", dalsi), \
+             mock.patch.object(default, "fill_info", wraps=default.fill_info) as info, \
              mock.patch.object(threading.Thread, "start", start):
             default.list_continue({})
         ids = sorted(params_of(url).get("id") for _h, url, _li, _f in xbmcplugin.items)
         self.assertEqual(ids, ["tt101:1:2", "tt102:1:2"])
+        # seznam dílů se nedrží v paměti pro všechny seriály najednou (MemoryError na slabém boxu)
+        self.assertTrue(info.call_args_list)
+        for volani_info in info.call_args_list:
+            self.assertNotIn("videos", volani_info[0][1])
         self.assertGreater(len(volani), 1)   # druhé vlákno se opravdu zkusilo založit
 
 
