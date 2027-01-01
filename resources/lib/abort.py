@@ -16,7 +16,6 @@ jádro má na desítkách míst „výpadek jednoho zdroje nesmí shodit ostatn�
 který ví, jak skončit (Kodi: zavřít handle bez hlášky). Výsledek přerušené práce
 se nikdy necachuje — výjimka projde i `Store.cached_if()` dřív, než zapíše.
 """
-import queue
 import threading
 import time
 import weakref
@@ -70,8 +69,8 @@ class SparePool(ThreadPoolExecutor):
         while self._inline and not self._threads:
             try:
                 item = self._work_queue.get_nowait()
-            except queue.Empty:
-                break
+            except Exception:  # noqa: BLE001 – prázdná fronta; `except queue.Empty` ji v Kodi
+                break          # jednou nechytil (Linux, 2026-12-28: pád `_queue.Empty`)
             if item is not None:
                 # od Pythonu 3.14 chce `run` kontext vlákna
                 context = getattr(self, "_create_worker_context", None)
